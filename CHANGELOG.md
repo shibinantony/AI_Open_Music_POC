@@ -6,6 +6,26 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [5.0.0] — 2026-12-05
+
+### Removed
+- Removed flawed "Today's Top 5" chart indexing (`charts[0]`) and static mock fallback songs with duplicated audio hashes.
+- Removed dead legacy WebView artifacts (`assets/inject.js`, `assets/adblock_filter.txt`, `androidx.webkit:webkit`, unused `EqualizerManager.kt`, and unused ProGuard rules).
+
+### Added
+- **Per-Language Release Radar (`FeedCurator.curateReleaseRadar`):** Aggregates `content.getAlbums` and `webapi.getLaunchData` per section (`All`, `Malayalam`, `Tamil`, `Hindi`, `English`, `Kannada`, `International`, `Others`), expands top newest album releases in parallel, enforces strict language filtering, sorts newest-first by release date, and supports paginated **Load More Releases**.
+- **Worldwide Most Played Hits (`FeedCurator.curateMostPlayedHits`):** Ranks tracks strictly by worldwide `play_count` descending across verified section and global charts with `#1..N` badges, formatted play counts, daily calendar rollover + 6-hour TTL, and disk snapshot persistence.
+- **Automated JVM Unit Tests:** Added `FeedCuratorAndResolverTest` covering DES decryption, metadata parsing, Release Radar date sorting/language filtering, and Worldwide Hits play-count ranking; integrated `testDebugUnitTest` into CI.
+- **Modular UI Architecture:** Split monolithic activity into `HomeScreen`, `SearchScreen`, `LibraryScreens`, `SharedComponents`, and `UserProfileSheet`, plus system `BackHandler` navigation.
+
+### Fixed
+- **Paused Session Restore:** Added `PlayerController.restorePausedSession` so app launch restores queue state without triggering brief audio playback or overwriting listening history.
+- **Zero-Stutter Shuffle & Playback Fallback:** Reordered queue items around the active track without re-buffering and added automatic 160 kbps fallback recovery on CDN playback errors.
+- **Now Playing Scrubber & Lifecycle:** Switched `Slider` seek to `onValueChangeFinished` to eliminate drag audio stutter and auto-dismissed `NowPlayingSheet` when the queue becomes empty.
+- **Collection Sheet & Auth Listener Safety:** Cancelled prior collection fetches to prevent modal race conditions and detached all 3 Firestore listeners on Sign Out.
+
+---
+
 ## [4.1.0] — 2026-11-25
 
 ### Fixed

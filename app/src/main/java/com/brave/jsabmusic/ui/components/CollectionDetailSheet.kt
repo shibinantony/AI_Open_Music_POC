@@ -48,7 +48,6 @@ import coil.compose.AsyncImage
 import com.brave.jsabmusic.api.model.SongItem
 import com.brave.jsabmusic.firebase.FirebaseSyncManager
 import com.brave.jsabmusic.player.PlayerController
-import com.brave.jsabmusic.ui.SongRowItem
 import com.brave.jsabmusic.ui.theme.AmoledBlack
 import com.brave.jsabmusic.ui.theme.SovereignBlue
 import com.brave.jsabmusic.ui.theme.SovereignBlueAccent
@@ -301,6 +300,7 @@ fun CollectionDetailSheet(
                             isCurrentlyPlaying = currentSong?.id == song.id && isPlaying,
                             isLiked = likedIds.contains(song.id),
                             isDisliked = dislikedIds.contains(song.id),
+                            showPlayCount = song.playCount > 0L,
                             onLikeToggle = { firebaseSyncManager.toggleLike(song) },
                             onDislikeToggle = {
                                 firebaseSyncManager.toggleDislike(song)

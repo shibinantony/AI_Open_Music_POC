@@ -9,8 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Interfaces directly with Samsung Galaxy S24 FE's native hardware Audio HAL DSP.
- * Configures hardware 5-band parametric equalizer and sub-bass booster via audioSessionId.
+ * Interfaces directly with Android's native AudioEffect HAL.
+ * Configures the hardware 5-band parametric equalizer and sub-bass booster via audioSessionId.
  */
 class HardwareEqualizerManager(context: Context) {
 
@@ -35,26 +35,24 @@ class HardwareEqualizerManager(context: Context) {
     }
 
     /**
-     * Re-attaches native audio effects to the active ExoPlayer audioSessionId.
+     * Attaches native audio effects to the active ExoPlayer [audioSessionId].
      */
     fun attachToAudioSession(audioSessionId: Int) {
-        if (audioSessionId <= 0 || audioSessionId == currentSessionId) return
+        if (audioSessionId <= 0 || (audioSessionId == currentSessionId && nativeEqualizer != null)) return
         currentSessionId = audioSessionId
 
-        release()
+        releaseEffectsOnly()
 
         try {
             nativeEqualizer = Equalizer(0, audioSessionId).apply {
                 enabled = true
             }
-
             nativeBassBoost = BassBoost(0, audioSessionId).apply {
                 enabled = true
             }
-
             applyCurrentSettingsToHardware()
-        } catch (t: Throwable) {
-            // Audio effect initialization notice
+        } catch (_: Throwable) {
+            // Audio HAL not exposed on this output route
         }
     }
 
@@ -86,6 +84,10 @@ class HardwareEqualizerManager(context: Context) {
         applyCurrentSettingsToHardware()
     }
 
+    fun resetToFlat() {
+        applyPreset("Flat")
+    }
+
     private fun applyCurrentSettingsToHardware() {
         for (i in 0..4) {
             applyBandGainToHardware(i, _bandGains.value[i])
@@ -97,21 +99,22 @@ class HardwareEqualizerManager(context: Context) {
         nativeEqualizer?.let { eq ->
             try {
                 if (bandIndex < eq.numberOfBands) {
-                    // Convert dB to millibels (1 dB = 100 mB)
-                    val millibels = (gainDb * 100).toInt().toShort()
+                    val range = eq.bandLevelRange
+                    val minMb = range.getOrNull(0)?.toInt() ?: -1500
+                    val maxMb = range.getOrNull(1)?.toInt() ?: 1500
+                    val millibels = (gainDb * 100).toInt().coerceIn(minMb, maxMb).toShort()
                     eq.setBandLevel(bandIndex.toShort(), millibels)
                 }
-            } catch (t: Throwable) {}
+            } catch (_: Throwable) {}
         }
     }
 
     private fun applyBassBoostToHardware(gainDb: Float) {
         nativeBassBoost?.let { bb ->
             try {
-                // Strength scale: 0 to 1000
                 val strength = ((gainDb / 10.0f) * 1000).toInt().coerceIn(0, 1000).toShort()
                 bb.setStrength(strength)
-            } catch (t: Throwable) {}
+            } catch (_: Throwable) {}
         }
     }
 
@@ -136,12 +139,17 @@ class HardwareEqualizerManager(context: Context) {
         _currentPreset.value = prefs.getString("preset_name", "Flat") ?: "Flat"
     }
 
-    fun release() {
+    private fun releaseEffectsOnly() {
         try {
             nativeEqualizer?.release()
             nativeBassBoost?.release()
-        } catch (t: Throwable) {}
+        } catch (_: Throwable) {}
         nativeEqualizer = null
         nativeBassBoost = null
+    }
+
+    fun release() {
+        releaseEffectsOnly()
+        currentSessionId = 0
     }
 }

@@ -1,7 +1,7 @@
 package com.brave.jsabmusic.api.model
 
 /**
- * Clean data model representing a song from JioSaavn.
+ * Represents a playable audio track resolved from JioSaavn.
  */
 data class SongItem(
     val id: String,
@@ -12,5 +12,9 @@ data class SongItem(
     val highResArtworkUrl: String,
     val encryptedMediaUrl: String = "",
     val mediaPreviewUrl: String = "",
-    val directStreamUrl: String = ""
+    val directStreamUrl: String = "",
+    val playCount: Long = 0L,
+    val releaseDate: String = "",
+    val language: String = "",
+    val bitrateKbps: Int = 320
 )

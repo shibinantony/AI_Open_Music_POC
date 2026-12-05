@@ -9,14 +9,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -35,8 +39,8 @@ import com.brave.jsabmusic.equalizer.EqualizerDefaults
 import com.brave.jsabmusic.equalizer.HardwareEqualizerManager
 import com.brave.jsabmusic.ui.theme.AmoledBlack
 import com.brave.jsabmusic.ui.theme.AmoledCard
-import com.brave.jsabmusic.ui.theme.SaavnTeal
-import com.brave.jsabmusic.ui.theme.SaavnTealAccent
+import com.brave.jsabmusic.ui.theme.SovereignBlue
+import com.brave.jsabmusic.ui.theme.SovereignBlueAccent
 import com.brave.jsabmusic.ui.theme.TextPrimary
 import com.brave.jsabmusic.ui.theme.TextSecondary
 import java.util.Locale
@@ -61,44 +65,55 @@ fun EqualizerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(24.dp)
+                .padding(horizontal = 24.dp, vertical = 20.dp)
         ) {
-            // Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(
                     imageVector = Icons.Default.GraphicEq,
-                    contentDescription = "Hardware Studio Equalizer",
-                    tint = SaavnTeal,
-                    modifier = Modifier.padding(end = 12.dp)
+                    contentDescription = "Studio Equalizer",
+                    tint = SovereignBlue,
+                    modifier = Modifier.padding(end = 10.dp)
                 )
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Hardware Studio Equalizer",
+                        text = "Studio Equalizer",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
                     Text(
-                        text = "Samsung Audio HAL DSP Accelerated",
+                        text = "Preset: $currentPreset · Hardware Audio DSP",
                         fontSize = 12.sp,
-                        color = TextSecondary
+                        color = SovereignBlueAccent
                     )
                 }
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = currentPreset,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = SaavnTealAccent
-                )
+                IconButton(
+                    onClick = { equalizerManager.resetToFlat() },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.RestartAlt,
+                        contentDescription = "Reset Equalizer",
+                        tint = TextSecondary
+                    )
+                }
+                IconButton(
+                    onClick = onDismissRequest,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close Equalizer",
+                        tint = TextPrimary
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Presets Horizontal Scroll
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -112,7 +127,7 @@ fun EqualizerSheet(
                         onClick = { equalizerManager.applyPreset(preset.name) },
                         label = { Text(preset.name, fontSize = 12.sp) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = SaavnTeal,
+                            selectedContainerColor = SovereignBlue,
                             selectedLabelColor = AmoledBlack,
                             containerColor = AmoledCard,
                             labelColor = TextPrimary
@@ -123,12 +138,11 @@ fun EqualizerSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            // 5-Band Hardware Sliders
             EqualizerDefaults.BANDS.forEach { band ->
                 val gain = bandGains.getOrElse(band.index) { 0f }
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                Column(modifier = Modifier.padding(vertical = 3.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -143,7 +157,7 @@ fun EqualizerSheet(
                             text = String.format(Locale.US, "%+.1f dB", gain),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (gain != 0f) SaavnTeal else TextSecondary
+                            color = if (gain != 0f) SovereignBlue else TextSecondary
                         )
                     }
                     Slider(
@@ -152,17 +166,16 @@ fun EqualizerSheet(
                         valueRange = -12f..12f,
                         steps = 23,
                         colors = SliderDefaults.colors(
-                            thumbColor = SaavnTeal,
-                            activeTrackColor = SaavnTeal,
+                            thumbColor = SovereignBlue,
+                            activeTrackColor = SovereignBlue,
                             inactiveTrackColor = AmoledCard
                         )
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Hardware Bass Booster Slider
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -174,7 +187,7 @@ fun EqualizerSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Sub-Bass Booster (+10 dB)",
+                        text = "Sub-Bass Boost (+10 dB)",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
@@ -183,7 +196,7 @@ fun EqualizerSheet(
                         text = String.format(Locale.US, "+%.1f dB", bassBoost),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = SaavnTealAccent
+                        color = SovereignBlueAccent
                     )
                 }
                 Slider(
@@ -191,8 +204,8 @@ fun EqualizerSheet(
                     onValueChange = { equalizerManager.setBassBoost(it) },
                     valueRange = 0f..10f,
                     colors = SliderDefaults.colors(
-                        thumbColor = SaavnTealAccent,
-                        activeTrackColor = SaavnTealAccent,
+                        thumbColor = SovereignBlueAccent,
+                        activeTrackColor = SovereignBlueAccent,
                         inactiveTrackColor = Color.DarkGray
                     )
                 )

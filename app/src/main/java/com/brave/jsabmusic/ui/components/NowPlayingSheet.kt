@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,9 +25,9 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.WifiTethering
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -39,9 +38,13 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
+import com.brave.jsabmusic.api.FeedCurator
 import com.brave.jsabmusic.api.model.SongItem
 import com.brave.jsabmusic.firebase.FirebaseSyncManager
 import com.brave.jsabmusic.player.PlayerController
@@ -84,10 +88,17 @@ fun NowPlayingSheet(
 
     val likedSongs by firebaseSyncManager.likedSongs.collectAsState()
     val dislikedIds by firebaseSyncManager.dislikedIds.collectAsState()
-    val isLiked = song != null && likedSongs.any { it.id == song?.id }
-    val isDisliked = song != null && dislikedIds.contains(song?.id)
 
-    if (song == null) return
+    LaunchedEffect(song) {
+        if (song == null) onDismissRequest()
+    }
+
+    val activeSong = song ?: return
+    val isLiked = likedSongs.any { it.id == activeSong.id }
+    val isDisliked = dislikedIds.contains(activeSong.id)
+
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -102,7 +113,6 @@ fun NowPlayingSheet(
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Bar: Collapse, Sovereign Badge, and Equalizer
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -111,7 +121,7 @@ fun NowPlayingSheet(
                 IconButton(onClick = onDismissRequest) {
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Collapse",
+                        contentDescription = "Collapse Player",
                         tint = TextPrimary,
                         modifier = Modifier.size(32.dp)
                     )
@@ -124,7 +134,7 @@ fun NowPlayingSheet(
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "320 KBPS SOVEREIGN",
+                        text = "${activeSong.bitrateKbps} KBPS AAC",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = SovereignBlue
@@ -134,7 +144,7 @@ fun NowPlayingSheet(
                 IconButton(onClick = onOpenEqualizer) {
                     Icon(
                         imageVector = Icons.Default.GraphicEq,
-                        contentDescription = "Equalizer",
+                        contentDescription = "Open Equalizer",
                         tint = SovereignBlue
                     )
                 }
@@ -142,10 +152,9 @@ fun NowPlayingSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // High-Res Artwork
             AsyncImage(
-                model = song?.highResArtworkUrl,
-                contentDescription = song?.title,
+                model = activeSong.highResArtworkUrl,
+                contentDescription = activeSong.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth(0.85f)
@@ -153,9 +162,8 @@ fun NowPlayingSheet(
                     .clip(RoundedCornerShape(20.dp))
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
-            // Track Title, Artist, and Liked / Radio / Dislike Actions
             Row(
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
@@ -165,7 +173,7 @@ fun NowPlayingSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = song?.title ?: "",
+                        text = activeSong.title,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
@@ -173,9 +181,14 @@ fun NowPlayingSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(4.dp))
+                    val subtitle = buildString {
+                        append(activeSong.artist)
+                        val plays = FeedCurator.formatPlayCount(activeSong.playCount)
+                        if (plays.isNotEmpty()) append(" · $plays")
+                    }
                     Text(
-                        text = song?.artist ?: "",
-                        fontSize = 14.sp,
+                        text = subtitle,
+                        fontSize = 13.sp,
                         color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -184,26 +197,24 @@ fun NowPlayingSheet(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    // Radio Button
-                    if (onRadioPlay != null && song != null) {
+                    if (onRadioPlay != null) {
                         IconButton(
-                            onClick = { onRadioPlay(song!!) },
+                            onClick = { onRadioPlay(activeSong) },
                             modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.WifiTethering,
-                                contentDescription = "Play as Radio",
+                                contentDescription = "Start Song Radio",
                                 tint = SovereignBlueAccent,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
                     }
 
-                    // Like Button
                     IconButton(
-                        onClick = { song?.let { firebaseSyncManager.toggleLike(it) } },
+                        onClick = { firebaseSyncManager.toggleLike(activeSong) },
                         modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
@@ -214,19 +225,16 @@ fun NowPlayingSheet(
                         )
                     }
 
-                    // Dislike Button (purges from queue immediately)
                     IconButton(
                         onClick = {
-                            song?.let { s ->
-                                firebaseSyncManager.toggleDislike(s)
-                                playerController.removeSongFromQueue(s.id)
-                            }
+                            firebaseSyncManager.toggleDislike(activeSong)
+                            playerController.removeSongFromQueue(activeSong.id)
                         },
                         modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
                             imageVector = if (isDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
-                            contentDescription = if (isDisliked) "Remove Dislike" else "Dislike (Never play again)",
+                            contentDescription = "Dislike Song",
                             tint = if (isDisliked) Color(0xFFEF4444) else TextSecondary,
                             modifier = Modifier.size(22.dp)
                         )
@@ -234,15 +242,23 @@ fun NowPlayingSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            // Scrubber
-            val progress = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+            val liveProgress = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+            val sliderValue = if (isScrubbing) scrubFraction else liveProgress
+            val displayPosMs = if (isScrubbing && durationMs > 0) (scrubFraction * durationMs).toLong() else positionMs
 
             Slider(
-                value = progress,
+                value = sliderValue,
                 onValueChange = { factor ->
-                    playerController.seekTo((factor * durationMs).toLong())
+                    isScrubbing = true
+                    scrubFraction = factor.coerceIn(0f, 1f)
+                },
+                onValueChangeFinished = {
+                    if (durationMs > 0) {
+                        playerController.seekTo((scrubFraction * durationMs).toLong())
+                    }
+                    isScrubbing = false
                 },
                 colors = SliderDefaults.colors(
                     thumbColor = SovereignBlue,
@@ -256,27 +272,17 @@ fun NowPlayingSheet(
                 modifier = Modifier.fillMaxWidth(0.92f),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = formatTime(positionMs),
-                    fontSize = 12.sp,
-                    color = TextSecondary
-                )
-                Text(
-                    text = formatTime(durationMs),
-                    fontSize = 12.sp,
-                    color = TextSecondary
-                )
+                Text(text = formatTime(displayPosMs), fontSize = 12.sp, color = TextSecondary)
+                Text(text = formatTime(durationMs), fontSize = 12.sp, color = TextSecondary)
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Playback Controls with Shuffle and Repeat Modes
             Row(
                 modifier = Modifier.fillMaxWidth(0.95f),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Shuffle Button with Active Glow Pill
                 IconButton(
                     onClick = { playerController.toggleShuffle() },
                     modifier = Modifier
@@ -292,20 +298,18 @@ fun NowPlayingSheet(
                     )
                 }
 
-                // Skip Previous
                 IconButton(
                     onClick = { playerController.skipPrevious() },
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.SkipPrevious,
-                        contentDescription = "Previous",
+                        contentDescription = "Previous Track",
                         tint = TextPrimary,
                         modifier = Modifier.size(34.dp)
                     )
                 }
 
-                // Play / Pause Primary Pill
                 IconButton(
                     onClick = { playerController.togglePlay() },
                     modifier = Modifier
@@ -321,22 +325,19 @@ fun NowPlayingSheet(
                     )
                 }
 
-                // Skip Next
                 IconButton(
                     onClick = { playerController.skipNext() },
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.SkipNext,
-                        contentDescription = "Next",
+                        contentDescription = "Next Track",
                         tint = TextPrimary,
                         modifier = Modifier.size(34.dp)
                     )
                 }
 
-                // Repeat Mode Cycle Button (Off -> Repeat All -> Repeat One -> Off)
                 val isRepeatActive = repeatMode != Player.REPEAT_MODE_OFF
-
                 IconButton(
                     onClick = { playerController.cycleRepeatMode() },
                     modifier = Modifier
@@ -344,11 +345,11 @@ fun NowPlayingSheet(
                         .clip(CircleShape)
                         .background(if (isRepeatActive) SovereignBlue.copy(alpha = 0.2f) else Color.Transparent)
                 ) {
-                    val repeatIcon = when (repeatMode) {
-                        Player.REPEAT_MODE_ONE -> Icons.Default.RepeatOne
-                        else -> Icons.Default.Repeat
+                    val repeatIcon = if (repeatMode == Player.REPEAT_MODE_ONE) {
+                        Icons.Default.RepeatOne
+                    } else {
+                        Icons.Default.Repeat
                     }
-
                     Icon(
                         imageVector = repeatIcon,
                         contentDescription = "Repeat Mode",

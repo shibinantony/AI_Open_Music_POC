@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    name: Build, Optimize & Publish APK
+    name: Test, Build & Publish APK
     runs-on: ubuntu-latest
 
     steps:
@@ -33,14 +33,14 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Release & Debug APKs
-        run: gradle assembleRelease assembleDebug --stacktrace
+      - name: Run Unit Tests & Build Release/Debug APKs
+        run: gradle testDebugUnitTest assembleRelease assembleDebug --stacktrace
 
       - name: Rename Output APKs for Direct Download
         run: |
           mkdir -p dist
-          find app/build/outputs/apk/release -name "*.apk" -exec cp {} dist/JSABMusic-v4.1.0-release.apk \;
-          find app/build/outputs/apk/debug -name "*.apk" -exec cp {} dist/JSABMusic-v4.1.0-debug.apk \;
+          find app/build/outputs/apk/release -name "*.apk" -exec cp {} dist/JSABMusic-v5.0.0-release.apk \;
+          find app/build/outputs/apk/debug -name "*.apk" -exec cp {} dist/JSABMusic-v5.0.0-debug.apk \;
 
       - name: Upload Release APK as Workflow Artifact
         uses: actions/upload-artifact@v4
@@ -53,28 +53,24 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         with:
-          tag_name: v4.1.0
-          name: "JSABMusic v4.1.0 — Live Daily Trends, Instant Search Keyboard & Spotify-Grade UX"
+          tag_name: v5.0.0
+          name: "JSABMusic v5.0.0 — Release Radar, Worldwide Most Played Hits & Clean Architecture"
           body: |
-            ### 🎵 JSABMusic v4.1.0 — Live Daily Trends, Instant Search Keyboard & Spotify-Grade UX
+            ### JSABMusic v5.0.0 — Release Radar, Worldwide Most Played Hits & Clean Architecture
+            **Engineered for Samsung Galaxy S24 FE (Android 14 / 15 / 16 & Samsung One UI 8.5)**
 
-            **Targeted for Samsung Galaxy S24 FE (Android 14 / 15 / 16 & Samsung One UI 8.5)**
+            #### Core Architectural Improvements:
+            - **Release Radar per Language Section:** Replaced legacy "Today's Top 5" logic with a live Release Radar engine (`content.getAlbums` + `webapi.getLaunchData` + album track expansion) that isolates and surfaces the newest released tracks per section (`All`, `Malayalam`, `Tamil`, `Hindi`, `English`, `Kannada`, `International`, `Others`), sorted strictly by release date descending with daily refresh and pagination.
+            - **Worldwide Most Played Hits:** Ranked global and regional hit charts sorted strictly by worldwide `play_count`, showing track rank (`#1`, `#2`, ...) and formatted play counts (`376.8M plays`), refreshed automatically every calendar day.
+            - **Hardened Playback & Non-Stuttering UX:** Added passive paused session restoration (`restorePausedSession`), automatic 160 kbps fallback recovery on CDN errors, zero-stutter in-place queue shuffling, non-stuttering scrubber seek (`onValueChangeFinished`), and system Back navigation handling.
+            - **Clean Modular Codebase & Dead-Code Purge:** Removed legacy WebView assets, unused `webkit` dependencies, and redundant classes; modularized UI screens and added JVM unit tests (`testDebugUnitTest`).
 
-            #### 🐛 Critical Bug Fixes:
-            - 🔥 **Live Daily Trends (No More Static Feeds):** Replaced static keyword-search home feeds with JioSaavn's live `webapi.getLaunchData` + `playlist.getDetails` chart endpoints (`India Superhits Top 50` per language), added 4-hour TTL + `onResume()` cache eviction, removed fallback caching on cold-start timeouts, and added a manual Refresh Trends button.
-            - ⌨️ **Instant First-Tap Search Keyboard:** Switched `windowSoftInputMode` to `adjustNothing` to eliminate edge-to-edge full-screen relayout stalls on Samsung One UI 8.5, and isolated Search into a dedicated tab with `FocusRequester` + `SoftwareKeyboardController.show()` so the keyboard appears immediately on the first tap.
-
-            #### ✨ Spotify-Grade Design Enhancements:
-            - 🧭 **Spotify-Style Bottom Navigation Bar:** Clean 4-tab navigation (`Home`, `Search`, `Liked`, `Recent`) with Sovereign Blue active indicators.
-            - 🎧 **Interactive Collection Detail Sheet:** Tapping any Album, Artist, or Playlist opens a rich Spotify-style modal sheet with Play All, Shuffle, Radio, and individual track selection.
-            - ⚡ **Home "Jump Back In" Grid & Search "Browse All" Grid:** 2-column quick picks on Home and colorful mood/language category tiles on Search.
-            - 📊 **Mini-Player Live Progress Bar:** Floating Spotify-style mini-player with a 2dp live playback progress indicator.
-
-            #### 📥 Download & Install:
-            Download **`JSABMusic-v4.1.0-release.apk`** below and install directly.
+            #### Downloads:
+            - **`JSABMusic-v5.0.0-release.apk`** — Signed Production Release Binary
+            - **`JSABMusic-v5.0.0-debug.apk`** — Debug Build
           files: |
-            dist/JSABMusic-v4.1.0-release.apk
-            dist/JSABMusic-v4.1.0-debug.apk
+            dist/JSABMusic-v5.0.0-release.apk
+            dist/JSABMusic-v5.0.0-debug.apk
           draft: false
           prerelease: false
         env:

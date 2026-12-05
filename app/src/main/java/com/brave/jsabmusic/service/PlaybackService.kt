@@ -20,10 +20,8 @@ import com.brave.jsabmusic.player.PlayerController
 import com.brave.jsabmusic.ui.MainActivity
 
 /**
- * Enterprise Samsung One UI & Android 14/15/16 Compliant MediaSessionService.
- * Exposes lock-screen media controls widget, AOD integration, hardware headset triggers,
- * and maintains resilient background playback like Spotify using START_STICKY, Foreground Service,
- * and CPU / Wi-Fi keep-alive locks.
+ * Android 14/15/16 compliant MediaSessionService providing background audio execution,
+ * lock-screen and Always-On-Display media controls, and on-demand CPU/Wi-Fi wake locks.
  */
 @UnstableApi
 class PlaybackService : MediaSessionService() {
@@ -40,7 +38,6 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-
         createNotificationChannel()
 
         try {
@@ -48,7 +45,6 @@ class PlaybackService : MediaSessionService() {
                 playerControllerInstance = it
             }
 
-            // Notification provider with custom public lockscreen channel and monochrome vector icon
             val notificationProvider = DefaultMediaNotificationProvider.Builder(applicationContext)
                 .setChannelId(CHANNEL_ID)
                 .setChannelName(R.string.channel_name)
@@ -56,7 +52,6 @@ class PlaybackService : MediaSessionService() {
                 .build()
             setMediaNotificationProvider(notificationProvider)
 
-            // PendingIntent to bring user back to MainActivity when tapping the lockscreen or notification widget
             val sessionActivityIntent = PendingIntent.getActivity(
                 this,
                 0,
@@ -66,14 +61,12 @@ class PlaybackService : MediaSessionService() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
-            // MediaSession callback ensuring lockscreen next, prev, play/pause are always accepted
             val sessionCallback = object : MediaSession.Callback {
                 override fun onConnect(
                     session: MediaSession,
                     controllerInfo: MediaSession.ControllerInfo
                 ): MediaSession.ConnectionResult {
-                    val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                        .build()
+                    val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().build()
                     val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
                         .add(Player.COMMAND_PLAY_PAUSE)
                         .add(Player.COMMAND_PREPARE)
@@ -116,14 +109,9 @@ class PlaybackService : MediaSessionService() {
                 .setCallback(sessionCallback)
                 .build()
 
-            // Manage hardware CPU and Wi-Fi keep-alives during active streaming
             controller.exoPlayer.addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    if (isPlaying) {
-                        acquireHardwareLocks()
-                    } else {
-                        releaseHardwareLocks()
-                    }
+                    if (isPlaying) acquireHardwareLocks() else releaseHardwareLocks()
                 }
             })
         } catch (_: Exception) {}
@@ -131,39 +119,31 @@ class PlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        // START_STICKY instructs Android to recreate the playback service if terminated under extreme pressure
         return START_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
-        // If music is actively playing when the user swipes away the app from recent tasks,
-        // keep playing continuously in the background like Spotify.
-        if (player != null && (player.playWhenReady && player.playbackState != Player.STATE_ENDED)) {
-            // Do not terminate; retain background playback
-        } else {
+        if (player == null || !player.playWhenReady || player.playbackState == Player.STATE_ENDED) {
             stopSelf()
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
-        return mediaSession
-    }
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.channel_name),
-                NotificationManager.IMPORTANCE_HIGH   // HIGH required on Samsung One UI for lock screen widget
+                NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = getString(R.string.channel_description)
                 setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                setBypassDnd(false)  // Don't bypass DnD to respect user preference
+                setBypassDnd(false)
             }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager?.createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }
     }
 
@@ -174,12 +154,10 @@ class PlaybackService : MediaSessionService() {
                 wakeLock = powerManager.newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK,
                     "JSABMusic::Media3WakeLock"
-                ).apply {
-                    setReferenceCounted(false)
-                }
+                ).apply { setReferenceCounted(false) }
             }
             if (wakeLock?.isHeld == false) {
-                wakeLock?.acquire(3 * 60 * 60 * 1000L) // 3 hours maximum safety timeout
+                wakeLock?.acquire(3 * 60 * 60 * 1000L)
             }
 
             if (wifiLock == null) {
@@ -187,9 +165,7 @@ class PlaybackService : MediaSessionService() {
                 wifiLock = wifiManager?.createWifiLock(
                     WifiManager.WIFI_MODE_FULL_HIGH_PERF,
                     "JSABMusic::Media3WifiLock"
-                )?.apply {
-                    setReferenceCounted(false)
-                }
+                )?.apply { setReferenceCounted(false) }
             }
             if (wifiLock?.isHeld == false) {
                 wifiLock?.acquire()

@@ -24,9 +24,9 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * Unified user model representing active session credentials.
+ * Authenticated or guest user profile model.
  */
-data class SovereignUser(
+data class UserProfile(
     val uid: String,
     val displayName: String?,
     val email: String?,
@@ -35,33 +35,31 @@ data class SovereignUser(
 )
 
 /**
- * Enterprise Cloud Persistence and Authentication Manager for JSABMusic.
- * Orchestrates Google Sign-In, Firebase Auth, Real-Time Cloud Firestore Sync,
- * and robust Local Persistence (SharedPreferences) for Liked Music, 7-Day History, and Session Restoration.
+ * Cloud Persistence and Authentication Manager for JSAB Music.
+ * Orchestrates Google Sign-In, Firebase Auth, real-time Cloud Firestore synchronization,
+ * and local SharedPreferences backup for Liked Songs, 7-Day History, Dislikes, and Session Restore.
  */
 class FirebaseSyncManager(private val context: Context) {
 
     private val tag = "FirebaseSyncManager"
     private val scope = CoroutineScope(Dispatchers.IO + Job())
 
-    // SharedPreferences for local persistence (replaces LocalMusicStore)
     private val prefs: SharedPreferences =
         context.getSharedPreferences("jsab_local_store", Context.MODE_PRIVATE)
 
     private var auth: FirebaseAuth? = null
     private var firestore: FirebaseFirestore? = null
 
-    private val _currentUser = MutableStateFlow<SovereignUser?>(null)
-    val currentUser: StateFlow<SovereignUser?> = _currentUser.asStateFlow()
+    private val _currentUser = MutableStateFlow<UserProfile?>(null)
+    val currentUser: StateFlow<UserProfile?> = _currentUser.asStateFlow()
 
-    private val _likedSongs = MutableStateFlow<List<SongItem>>(getLikedSongs())
+    private val _likedSongs = MutableStateFlow(getLikedSongs())
     val likedSongs: StateFlow<List<SongItem>> = _likedSongs.asStateFlow()
 
-    private val _recentlyListened = MutableStateFlow<List<SongItem>>(getRecentlyListened())
+    private val _recentlyListened = MutableStateFlow(getRecentlyListened())
     val recentlyListened: StateFlow<List<SongItem>> = _recentlyListened.asStateFlow()
 
-    /** Tracks song IDs the user has disliked. These songs are filtered from all playback queues. */
-    private val _dislikedIds = MutableStateFlow<Set<String>>(getDislikedIds())
+    private val _dislikedIds = MutableStateFlow(getDislikedIds())
     val dislikedIds: StateFlow<Set<String>> = _dislikedIds.asStateFlow()
 
     private var likedListener: ListenerRegistration? = null
@@ -72,10 +70,6 @@ class FirebaseSyncManager(private val context: Context) {
         initLocalSession()
         initializeFirebase()
     }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // Local Persistence (SharedPreferences — replaces LocalMusicStore)
-    // ─────────────────────────────────────────────────────────────────────────
 
     private fun getOrCreateUserId(): String {
         var uid = prefs.getString("user_uid", null)
@@ -142,8 +136,6 @@ class FirebaseSyncManager(private val context: Context) {
         } catch (_: Exception) {}
     }
 
-    fun isLiked(songId: String): Boolean = getLikedSongs().any { it.id == songId }
-
     fun toggleLike(song: SongItem) {
         val current = getLikedSongs().toMutableList()
         val existing = current.find { it.id == song.id }
@@ -167,10 +159,6 @@ class FirebaseSyncManager(private val context: Context) {
         }
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Dislike (Local-only — Never Play This Song Again)
-    // ─────────────────────────────────────────────────────────────────────────
-
     private fun getDislikedIds(): Set<String> {
         return try {
             val json = prefs.getString("disliked_ids", null) ?: return emptySet()
@@ -186,19 +174,12 @@ class FirebaseSyncManager(private val context: Context) {
         } catch (_: Exception) {}
     }
 
-    fun isDisliked(songId: String): Boolean = _dislikedIds.value.contains(songId)
-
-    /**
-     * Toggles the dislike state for a song.
-     * Disliked songs are permanently excluded from all song lists and play queues.
-     */
     fun toggleDislike(song: SongItem) {
         val current = _dislikedIds.value.toMutableSet()
         if (current.contains(song.id)) {
             current.remove(song.id)
         } else {
             current.add(song.id)
-            // Auto-remove from liked songs if disliking
             val liked = getLikedSongs().toMutableList()
             if (liked.removeAll { it.id == song.id }) {
                 setLikedSongs(liked)
@@ -250,7 +231,6 @@ class FirebaseSyncManager(private val context: Context) {
         val current = getRecentlyListened().toMutableList()
         current.removeAll { it.id == song.id }
         current.add(0, song)
-        // Keep only 7 days worth (max 200 entries)
         val pruned = current.take(200)
         setHistorySongs(pruned)
         _recentlyListened.value = pruned
@@ -294,7 +274,6 @@ class FirebaseSyncManager(private val context: Context) {
     }
 
     suspend fun restoreLastSession(): Pair<SongItem, List<SongItem>>? {
-        // Try local first
         try {
             val json = prefs.getString("last_session", null)
             if (json != null) {
@@ -308,7 +287,6 @@ class FirebaseSyncManager(private val context: Context) {
             }
         } catch (_: Exception) {}
 
-        // Try Firestore
         val uid = _currentUser.value?.uid ?: return null
         val db = firestore ?: return null
         return try {
@@ -325,14 +303,10 @@ class FirebaseSyncManager(private val context: Context) {
         }
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Firebase Auth & Firestore
-    // ─────────────────────────────────────────────────────────────────────────
-
     private fun initLocalSession() {
         val profile = getUserProfile()
-        val name = profile.displayName ?: if (profile.isGuest) "Sovereign Guest" else "Sovereign Listener"
-        _currentUser.value = SovereignUser(
+        val name = profile.displayName ?: if (profile.isGuest) "Guest Listener" else "Signed-in Listener"
+        _currentUser.value = UserProfile(
             uid = profile.uid,
             displayName = name,
             email = profile.email,
@@ -352,30 +326,30 @@ class FirebaseSyncManager(private val context: Context) {
             auth?.addAuthStateListener { firebaseAuth ->
                 val fbUser = firebaseAuth.currentUser
                 if (fbUser != null) {
-                    val sovUser = SovereignUser(
+                    val profile = UserProfile(
                         uid = fbUser.uid,
-                        displayName = fbUser.displayName?.ifEmpty { null } ?: "Sovereign Listener",
+                        displayName = fbUser.displayName?.ifEmpty { null } ?: if (fbUser.isAnonymous) "Guest Listener" else "Signed-in Listener",
                         email = fbUser.email,
                         photoUrl = fbUser.photoUrl?.toString(),
                         isAnonymous = fbUser.isAnonymous
                     )
-                    _currentUser.value = sovUser
-                    saveUserProfile(sovUser.uid, sovUser.displayName, sovUser.email, sovUser.photoUrl, sovUser.isAnonymous)
+                    _currentUser.value = profile
+                    saveUserProfile(profile.uid, profile.displayName, profile.email, profile.photoUrl, profile.isAnonymous)
                     syncAllToCloud(fbUser.uid)
                     attachFirestoreListeners(fbUser.uid)
                 } else {
                     auth?.signInAnonymously()?.addOnCompleteListener { task ->
                         if (task.isSuccessful) {
                             task.result?.user?.let { guestUser ->
-                                val guestSov = SovereignUser(
+                                val guest = UserProfile(
                                     uid = guestUser.uid,
-                                    displayName = "Sovereign Guest",
+                                    displayName = "Guest Listener",
                                     email = null,
                                     photoUrl = null,
                                     isAnonymous = true
                                 )
-                                _currentUser.value = guestSov
-                                saveUserProfile(guestSov.uid, guestSov.displayName, null, null, true)
+                                _currentUser.value = guest
+                                saveUserProfile(guest.uid, guest.displayName, null, null, true)
                                 syncAllToCloud(guestUser.uid)
                                 attachFirestoreListeners(guestUser.uid)
                             }
@@ -395,7 +369,7 @@ class FirebaseSyncManager(private val context: Context) {
                 val user = _currentUser.value
                 val profileMap = hashMapOf(
                     "uid" to uid,
-                    "displayName" to (user?.displayName ?: "Sovereign Listener"),
+                    "displayName" to (user?.displayName ?: "Guest Listener"),
                     "email" to (user?.email ?: ""),
                     "photoUrl" to (user?.photoUrl ?: ""),
                     "isAnonymous" to (user?.isAnonymous ?: true),
@@ -421,10 +395,16 @@ class FirebaseSyncManager(private val context: Context) {
         }
     }
 
+    private fun detachFirestoreListeners() {
+        likedListener?.remove(); likedListener = null
+        historyListener?.remove(); historyListener = null
+        dislikedListener?.remove(); dislikedListener = null
+    }
+
     private fun attachFirestoreListeners(uid: String) {
         val db = firestore ?: return
+        detachFirestoreListeners()
 
-        likedListener?.remove()
         try {
             likedListener = db.collection("users").document(uid).collection("liked_songs")
                 .orderBy("likedAt", Query.Direction.DESCENDING)
@@ -438,7 +418,6 @@ class FirebaseSyncManager(private val context: Context) {
                 }
         } catch (e: Exception) { Log.e(tag, "Failed to attach liked songs listener", e) }
 
-        historyListener?.remove()
         try {
             val sevenDaysAgo = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000L
             historyListener = db.collection("users").document(uid).collection("history")
@@ -454,7 +433,6 @@ class FirebaseSyncManager(private val context: Context) {
                 }
         } catch (e: Exception) { Log.e(tag, "Failed to attach history listener", e) }
 
-        dislikedListener?.remove()
         try {
             dislikedListener = db.collection("users").document(uid).collection("disliked_songs")
                 .addSnapshotListener { snapshot, error ->
@@ -471,8 +449,8 @@ class FirebaseSyncManager(private val context: Context) {
 
     fun signInWithProfile(displayName: String, email: String, photoUrl: String? = null) {
         val uid = _currentUser.value?.uid ?: getOrCreateUserId()
-        val sovUser = SovereignUser(uid = uid, displayName = displayName, email = email, photoUrl = photoUrl, isAnonymous = false)
-        _currentUser.value = sovUser
+        val profile = UserProfile(uid = uid, displayName = displayName, email = email, photoUrl = photoUrl, isAnonymous = false)
+        _currentUser.value = profile
         saveUserProfile(uid, displayName, email, photoUrl, false)
         syncAllToCloud(uid)
         attachFirestoreListeners(uid)
@@ -486,26 +464,26 @@ class FirebaseSyncManager(private val context: Context) {
             current.linkWithCredential(credential).addOnCompleteListener { task ->
                 if (task.isSuccessful) {
                     val user = task.result?.user
-                    val sovUser = SovereignUser(
+                    val profile = UserProfile(
                         uid = user?.uid ?: getOrCreateUserId(),
-                        displayName = user?.displayName ?: "Google Listener",
+                        displayName = user?.displayName ?: "Signed-in Listener",
                         email = user?.email, photoUrl = user?.photoUrl?.toString(), isAnonymous = false
                     )
-                    _currentUser.value = sovUser
-                    saveUserProfile(sovUser.uid, sovUser.displayName, sovUser.email, sovUser.photoUrl, false)
-                    syncAllToCloud(sovUser.uid); attachFirestoreListeners(sovUser.uid); onComplete(true, null)
+                    _currentUser.value = profile
+                    saveUserProfile(profile.uid, profile.displayName, profile.email, profile.photoUrl, false)
+                    syncAllToCloud(profile.uid); attachFirestoreListeners(profile.uid); onComplete(true, null)
                 } else {
                     authInstance.signInWithCredential(credential).addOnCompleteListener { signInTask ->
                         if (signInTask.isSuccessful) {
                             val user = signInTask.result?.user
-                            val sovUser = SovereignUser(
+                            val profile = UserProfile(
                                 uid = user?.uid ?: getOrCreateUserId(),
-                                displayName = user?.displayName ?: "Google Listener",
+                                displayName = user?.displayName ?: "Signed-in Listener",
                                 email = user?.email, photoUrl = user?.photoUrl?.toString(), isAnonymous = false
                             )
-                            _currentUser.value = sovUser
-                            saveUserProfile(sovUser.uid, sovUser.displayName, sovUser.email, sovUser.photoUrl, false)
-                            syncAllToCloud(sovUser.uid); attachFirestoreListeners(sovUser.uid); onComplete(true, null)
+                            _currentUser.value = profile
+                            saveUserProfile(profile.uid, profile.displayName, profile.email, profile.photoUrl, false)
+                            syncAllToCloud(profile.uid); attachFirestoreListeners(profile.uid); onComplete(true, null)
                         } else { onComplete(false, signInTask.exception?.localizedMessage) }
                     }
                 }
@@ -514,48 +492,57 @@ class FirebaseSyncManager(private val context: Context) {
             authInstance.signInWithCredential(credential).addOnCompleteListener { task ->
                 if (task.isSuccessful) {
                     val user = task.result?.user
-                    val sovUser = SovereignUser(
+                    val profile = UserProfile(
                         uid = user?.uid ?: getOrCreateUserId(),
-                        displayName = user?.displayName ?: "Google Listener",
+                        displayName = user?.displayName ?: "Signed-in Listener",
                         email = user?.email, photoUrl = user?.photoUrl?.toString(), isAnonymous = false
                     )
-                    _currentUser.value = sovUser
-                    saveUserProfile(sovUser.uid, sovUser.displayName, sovUser.email, sovUser.photoUrl, false)
-                    syncAllToCloud(sovUser.uid); attachFirestoreListeners(sovUser.uid); onComplete(true, null)
+                    _currentUser.value = profile
+                    saveUserProfile(profile.uid, profile.displayName, profile.email, profile.photoUrl, false)
+                    syncAllToCloud(profile.uid); attachFirestoreListeners(profile.uid); onComplete(true, null)
                 } else { onComplete(false, task.exception?.localizedMessage) }
             }
         }
     }
 
     fun signOut() {
-        try { auth?.signOut() } catch (_: Exception) {}
-        likedListener?.remove()
-        historyListener?.remove()
+        detachFirestoreListeners()
         clearUserProfile()
+        try { auth?.signOut() } catch (_: Exception) {}
         val guestUid = getOrCreateUserId()
-        _currentUser.value = SovereignUser(guestUid, "Sovereign Guest", null, null, true)
+        _currentUser.value = UserProfile(guestUid, "Guest Listener", null, null, true)
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Serialization helpers
-    // ─────────────────────────────────────────────────────────────────────────
-
     private fun songToMap(song: SongItem): HashMap<String, Any> = hashMapOf(
-        "id" to song.id, "title" to song.title, "artist" to song.artist,
-        "album" to song.album, "durationSeconds" to song.durationSeconds,
+        "id" to song.id,
+        "title" to song.title,
+        "artist" to song.artist,
+        "album" to song.album,
+        "durationSeconds" to song.durationSeconds,
         "highResArtworkUrl" to song.highResArtworkUrl,
         "encryptedMediaUrl" to song.encryptedMediaUrl,
         "mediaPreviewUrl" to song.mediaPreviewUrl,
-        "directStreamUrl" to song.directStreamUrl
+        "directStreamUrl" to song.directStreamUrl,
+        "playCount" to song.playCount,
+        "releaseDate" to song.releaseDate,
+        "language" to song.language,
+        "bitrateKbps" to song.bitrateKbps
     )
 
     private fun songToJson(song: SongItem): JSONObject = JSONObject().apply {
-        put("id", song.id); put("title", song.title); put("artist", song.artist)
-        put("album", song.album); put("durationSeconds", song.durationSeconds)
+        put("id", song.id)
+        put("title", song.title)
+        put("artist", song.artist)
+        put("album", song.album)
+        put("durationSeconds", song.durationSeconds)
         put("highResArtworkUrl", song.highResArtworkUrl)
         put("encryptedMediaUrl", song.encryptedMediaUrl)
         put("mediaPreviewUrl", song.mediaPreviewUrl)
         put("directStreamUrl", song.directStreamUrl)
+        put("playCount", song.playCount)
+        put("releaseDate", song.releaseDate)
+        put("language", song.language)
+        put("bitrateKbps", song.bitrateKbps)
     }
 
     private fun parseSongFromJson(obj: JSONObject?): SongItem? {
@@ -570,7 +557,11 @@ class FirebaseSyncManager(private val context: Context) {
             highResArtworkUrl = obj.optString("highResArtworkUrl"),
             encryptedMediaUrl = obj.optString("encryptedMediaUrl"),
             mediaPreviewUrl = obj.optString("mediaPreviewUrl"),
-            directStreamUrl = obj.optString("directStreamUrl")
+            directStreamUrl = obj.optString("directStreamUrl"),
+            playCount = obj.optLong("playCount", 0L),
+            releaseDate = obj.optString("releaseDate"),
+            language = obj.optString("language"),
+            bitrateKbps = obj.optInt("bitrateKbps", 320)
         )
     }
 
@@ -586,7 +577,11 @@ class FirebaseSyncManager(private val context: Context) {
             highResArtworkUrl = data["highResArtworkUrl"] as? String ?: "",
             encryptedMediaUrl = data["encryptedMediaUrl"] as? String ?: "",
             mediaPreviewUrl = data["mediaPreviewUrl"] as? String ?: "",
-            directStreamUrl = data["directStreamUrl"] as? String ?: ""
+            directStreamUrl = data["directStreamUrl"] as? String ?: "",
+            playCount = (data["playCount"] as? Number)?.toLong() ?: 0L,
+            releaseDate = data["releaseDate"] as? String ?: "",
+            language = data["language"] as? String ?: "",
+            bitrateKbps = (data["bitrateKbps"] as? Number)?.toInt() ?: 320
         )
     }
 }

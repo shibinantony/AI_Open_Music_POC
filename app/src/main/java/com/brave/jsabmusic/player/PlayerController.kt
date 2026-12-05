@@ -5,16 +5,17 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
-import android.os.Build
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import coil.ImageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import com.brave.jsabmusic.api.MediaUrlResolver
 import com.brave.jsabmusic.api.model.SongItem
 import com.brave.jsabmusic.equalizer.HardwareEqualizerManager
 import com.brave.jsabmusic.service.PlaybackService
@@ -31,9 +32,9 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
 /**
- * Enterprise Audio Playback Controller powered by AndroidX Media3 / ExoPlayer.
- * Orchestrates 320 kbps CDN playback, gapless transitions, audio focus management,
- * Samsung One UI background survivability, lock screen widget integration, shuffle, and repeat modes.
+ * Audio Playback Controller powered by AndroidX Media3 / ExoPlayer.
+ * Manages high-bitrate CDN playback, gapless queues, bitrate fallback recovery,
+ * audio focus, lock-screen media integration, shuffle, and repeat modes.
  */
 class PlayerController(private val context: Context) {
 
@@ -43,9 +44,9 @@ class PlayerController(private val context: Context) {
         .build()
 
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(context)
-        .setAudioAttributes(audioAttributes, true) // Handles incoming calls & audio focus seamlessly
-        .setWakeMode(C.WAKE_MODE_NETWORK)          // Prevents CPU sleep while network streaming
-        .setHandleAudioBecomingNoisy(true)        // Pauses playback automatically when headphones unplug
+        .setAudioAttributes(audioAttributes, true)
+        .setWakeMode(C.WAKE_MODE_NETWORK)
+        .setHandleAudioBecomingNoisy(true)
         .build()
 
     val equalizerManager = HardwareEqualizerManager(context)
@@ -74,17 +75,23 @@ class PlayerController(private val context: Context) {
     private val _repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)
     val repeatMode: StateFlow<Int> = _repeatMode.asStateFlow()
 
-    /** Callback invoked whenever a song begins playing to sync with Firebase History & Cloud Session */
+    private val _playbackError = MutableStateFlow<String?>(null)
+    val playbackError: StateFlow<String?> = _playbackError.asStateFlow()
+
+    /** Callback invoked when a track actively starts playing (not on passive session restore). */
     var onSongStarted: ((SongItem, List<SongItem>) -> Unit)? = null
 
     private var currentIndex = 0
+    private var suppressNextTransitionCallback = false
+    private val attemptedFallbackIds = mutableSetOf<String>()
 
     init {
         exoPlayer.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 _isPlaying.value = playing
                 if (playing) {
-                    startPlaybackServiceForeground()
+                    _playbackError.value = null
+                    startPlaybackService()
                     startProgressTracker()
                     equalizerManager.attachToAudioSession(exoPlayer.audioSessionId)
                 } else {
@@ -92,24 +99,21 @@ class PlayerController(private val context: Context) {
                 }
             }
 
-            override fun onShuffleModeEnabledChanged(shuffleEnabled: Boolean) {
-                _shuffleModeEnabled.value = shuffleEnabled
-            }
-
             override fun onRepeatModeChanged(repeatModeVal: Int) {
                 _repeatMode.value = repeatModeVal
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                val mediaId = mediaItem?.mediaId
-                if (mediaId != null) {
-                    val song = _queue.value.find { it.id == mediaId }
-                    if (song != null) {
-                        _currentSong.value = song
-                        currentIndex = _queue.value.indexOf(song)
-                        loadArtworkBytesForLockscreen(song)
-                        onSongStarted?.invoke(song, _queue.value)
-                    }
+                val mediaId = mediaItem?.mediaId ?: return
+                val song = _queue.value.find { it.id == mediaId } ?: return
+                _currentSong.value = song
+                currentIndex = _queue.value.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                loadArtworkBytesForLockscreen(song)
+
+                if (suppressNextTransitionCallback) {
+                    suppressNextTransitionCallback = false
+                } else {
+                    onSongStarted?.invoke(song, _queue.value)
                 }
                 equalizerManager.attachToAudioSession(exoPlayer.audioSessionId)
             }
@@ -117,25 +121,46 @@ class PlayerController(private val context: Context) {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     _durationMs.value = exoPlayer.duration.coerceAtLeast(0L)
-                } else if (playbackState == Player.STATE_ENDED) {
-                    when (_repeatMode.value) {
-                        Player.REPEAT_MODE_ONE -> {
-                            exoPlayer.seekTo(0L)
-                            exoPlayer.play()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val activeSong = _currentSong.value
+                val activeIndex = exoPlayer.currentMediaItemIndex
+                if (activeSong != null && attemptedFallbackIds.add(activeSong.id)) {
+                    val fallbackUrl = MediaUrlResolver.fallbackStreamUrls(activeSong.directStreamUrl).firstOrNull()
+                    if (fallbackUrl != null && activeIndex in 0 until exoPlayer.mediaItemCount) {
+                        val fallbackSong = activeSong.copy(directStreamUrl = fallbackUrl, bitrateKbps = 160)
+                        val updatedQueue = _queue.value.toMutableList().apply {
+                            val idx = indexOfFirst { it.id == activeSong.id }
+                            if (idx >= 0) set(idx, fallbackSong)
                         }
-                        Player.REPEAT_MODE_ALL -> {
-                            if (_queue.value.isNotEmpty()) {
-                                exoPlayer.seekToDefaultPosition(0)
-                                exoPlayer.play()
-                            }
+                        _queue.value = updatedQueue
+                        _currentSong.value = fallbackSong
+                        createMediaItem(fallbackSong)?.let { replacement ->
+                            exoPlayer.replaceMediaItem(activeIndex, replacement)
+                            exoPlayer.prepare()
+                            exoPlayer.play()
+                            return
                         }
                     }
+                }
+
+                _playbackError.value = "Unable to stream \"${activeSong?.title ?: "track"}\""
+                if (exoPlayer.hasNextMediaItem()) {
+                    exoPlayer.seekToNextMediaItem()
+                    exoPlayer.prepare()
+                    exoPlayer.play()
                 }
             }
         })
     }
 
-    private fun startPlaybackServiceForeground() {
+    fun clearPlaybackError() {
+        _playbackError.value = null
+    }
+
+    private fun startPlaybackService() {
         try {
             val serviceIntent = Intent(context, PlaybackService::class.java)
             context.startService(serviceIntent)
@@ -152,24 +177,23 @@ class PlayerController(private val context: Context) {
                     .allowHardware(false)
                     .build()
                 val result = (imageLoader.execute(request) as? SuccessResult)?.drawable
-                val bitmap = (result as? BitmapDrawable)?.bitmap
-                if (bitmap != null) {
-                    val stream = ByteArrayOutputStream()
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 85, stream)
-                    val artworkBytes = stream.toByteArray()
+                val bitmap = (result as? BitmapDrawable)?.bitmap ?: return@launch
+                val stream = ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, stream)
+                val artworkBytes = stream.toByteArray()
 
-                    withContext(Dispatchers.Main) {
-                        val currentItem = exoPlayer.currentMediaItem
-                        if (currentItem != null && currentItem.mediaId == song.id) {
-                            val updatedMetadata = currentItem.mediaMetadata.buildUpon()
-                                .setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                                .build()
-                            val updatedItem = currentItem.buildUpon()
-                                .setMediaMetadata(updatedMetadata)
-                                .build()
-                            if (exoPlayer.currentMediaItemIndex in 0 until exoPlayer.mediaItemCount) {
-                                exoPlayer.replaceMediaItem(exoPlayer.currentMediaItemIndex, updatedItem)
-                            }
+                withContext(Dispatchers.Main) {
+                    val currentItem = exoPlayer.currentMediaItem
+                    if (currentItem != null && currentItem.mediaId == song.id) {
+                        val updatedMetadata = currentItem.mediaMetadata.buildUpon()
+                            .setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                            .build()
+                        val updatedItem = currentItem.buildUpon()
+                            .setMediaMetadata(updatedMetadata)
+                            .build()
+                        val idx = exoPlayer.currentMediaItemIndex
+                        if (idx in 0 until exoPlayer.mediaItemCount) {
+                            exoPlayer.replaceMediaItem(idx, updatedItem)
                         }
                     }
                 }
@@ -197,55 +221,77 @@ class PlayerController(private val context: Context) {
             .build()
     }
 
+    /**
+     * Loads a previously saved session in paused state without starting playback
+     * or re-recording history in Firestore.
+     */
+    fun restorePausedSession(song: SongItem, playlist: List<SongItem>) {
+        if (playlist.isEmpty() || _currentSong.value != null) return
+        try {
+            val mediaItems = playlist.mapNotNull { createMediaItem(it) }
+            if (mediaItems.isEmpty()) return
+            val targetIdx = playlist.indexOfFirst { it.id == song.id }.coerceIn(0, mediaItems.size - 1)
+            suppressNextTransitionCallback = true
+            _queue.value = playlist
+            currentIndex = targetIdx
+            _currentSong.value = playlist[targetIdx]
+            exoPlayer.setMediaItems(mediaItems, targetIdx, 0L)
+            exoPlayer.repeatMode = _repeatMode.value
+            exoPlayer.shuffleModeEnabled = false
+            exoPlayer.playWhenReady = false
+            exoPlayer.prepare()
+            loadArtworkBytesForLockscreen(playlist[targetIdx])
+        } catch (_: Exception) {}
+    }
+
     fun playSong(song: SongItem, playlist: List<SongItem> = listOf(song)) {
         try {
-            startPlaybackServiceForeground()
+            startPlaybackService()
+            _playbackError.value = null
 
-            _queue.value = playlist
-            currentIndex = playlist.indexOf(song).coerceAtLeast(0)
-            _currentSong.value = song
+            val validSongs = playlist.filter { it.directStreamUrl.isNotEmpty() }
+            if (validSongs.isEmpty()) return
+            val safeIndex = validSongs.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+            val targetSong = validSongs[safeIndex]
 
-            exoPlayer.clearMediaItems()
+            _queue.value = validSongs
+            currentIndex = safeIndex
+            _currentSong.value = targetSong
 
-            val mediaItems = playlist.mapNotNull { createMediaItem(it) }
-
+            val mediaItems = validSongs.mapNotNull { createMediaItem(it) }
             if (mediaItems.isNotEmpty()) {
-                val safeIndex = currentIndex.coerceIn(0, mediaItems.size - 1)
-                exoPlayer.setMediaItems(mediaItems, safeIndex, 0L)
+                exoPlayer.setMediaItems(mediaItems, safeIndex.coerceIn(0, mediaItems.size - 1), 0L)
                 exoPlayer.repeatMode = _repeatMode.value
                 exoPlayer.shuffleModeEnabled = false
                 exoPlayer.prepare()
                 exoPlayer.play()
-                loadArtworkBytesForLockscreen(song)
+                loadArtworkBytesForLockscreen(targetSong)
             }
         } catch (e: Exception) {
-            android.util.Log.e("PlayerController", "Playback failed", e)
+            _playbackError.value = "Playback error: ${e.localizedMessage ?: "unknown"}"
         }
     }
 
-    /** Plays an entire playlist, truly shuffling the queue if shuffle is enabled.
-     *  Pre-shuffles the list ourselves so ExoPlayer plays every track exactly once
-     *  in a random order (not its own internal probabilistic shuffle). */
+    /**
+     * Plays an entire playlist, applying a uniform random permutation when [shuffle] is true.
+     */
     fun playAll(playlist: List<SongItem>, shuffle: Boolean = false) {
-        if (playlist.isEmpty()) return
+        val playable = playlist.filter { it.directStreamUrl.isNotEmpty() }
+        if (playable.isEmpty()) return
         _shuffleModeEnabled.value = shuffle
-
-        val targetQueue = if (shuffle) playlist.shuffled() else playlist
-        // Disable ExoPlayer's OWN shuffle since we already pre-shuffled the list;
-        // ExoPlayer shuffle is kept only for the toggleShuffle() interactive mode.
+        val targetQueue = if (shuffle) playable.shuffled() else playable
         exoPlayer.shuffleModeEnabled = false
         playSong(targetQueue.first(), targetQueue)
     }
 
-    /** Removes a song from the active queue and purges it from ExoPlayer if present. */
+    /** Removes a disliked or skipped track from the active queue and timeline. */
     fun removeSongFromQueue(songId: String) {
         val currentQ = _queue.value
-        if (!currentQ.any { it.id == songId }) return
+        if (currentQ.none { it.id == songId }) return
         val newQueue = currentQ.filter { it.id != songId }
         _queue.value = newQueue
 
         val wasCurrent = _currentSong.value?.id == songId
-
         for (i in 0 until exoPlayer.mediaItemCount) {
             if (exoPlayer.getMediaItemAt(i).mediaId == songId) {
                 exoPlayer.removeMediaItem(i)
@@ -264,25 +310,41 @@ class PlayerController(private val context: Context) {
                 exoPlayer.clearMediaItems()
                 _currentSong.value = null
                 _isPlaying.value = false
+                _currentPositionMs.value = 0L
+                _durationMs.value = 0L
             }
         }
     }
 
+    /**
+     * Toggles uniform queue shuffle without interrupting or re-buffering the active song.
+     */
     fun toggleShuffle() {
         val nextState = !_shuffleModeEnabled.value
         _shuffleModeEnabled.value = nextState
         exoPlayer.shuffleModeEnabled = false
 
-        val current = _currentSong.value
+        val current = _currentSong.value ?: return
         val currentQ = _queue.value
-        if (nextState && current != null && currentQ.size > 1) {
+        if (nextState && currentQ.size > 1) {
             val remaining = currentQ.filter { it.id != current.id }.shuffled()
             val newQueue = listOf(current) + remaining
             _queue.value = newQueue
+            currentIndex = 0
 
-            val currentPos = exoPlayer.currentPosition
-            val mediaItems = newQueue.mapNotNull { createMediaItem(it) }
-            exoPlayer.setMediaItems(mediaItems, 0, currentPos)
+            val activeIdx = exoPlayer.currentMediaItemIndex
+            if (activeIdx in 0 until exoPlayer.mediaItemCount) {
+                if (activeIdx > 0) {
+                    exoPlayer.removeMediaItems(0, activeIdx)
+                }
+                if (exoPlayer.mediaItemCount > 1) {
+                    exoPlayer.removeMediaItems(1, exoPlayer.mediaItemCount)
+                }
+                val trailingItems = remaining.mapNotNull { createMediaItem(it) }
+                if (trailingItems.isNotEmpty()) {
+                    exoPlayer.addMediaItems(1, trailingItems)
+                }
+            }
         }
     }
 
@@ -300,20 +362,21 @@ class PlayerController(private val context: Context) {
         if (exoPlayer.isPlaying) {
             exoPlayer.pause()
         } else {
-            startPlaybackServiceForeground()
+            startPlaybackService()
+            if (exoPlayer.playbackState == Player.STATE_IDLE && _currentSong.value != null) {
+                exoPlayer.prepare()
+            }
             exoPlayer.play()
         }
     }
 
     fun skipNext() {
         if (_queue.value.isEmpty()) return
-
         if (_repeatMode.value == Player.REPEAT_MODE_ONE) {
             val nextIndex = (currentIndex + 1) % _queue.value.size
             playSong(_queue.value[nextIndex], _queue.value)
             return
         }
-
         if (exoPlayer.hasNextMediaItem()) {
             exoPlayer.seekToNextMediaItem()
         } else if ((_repeatMode.value == Player.REPEAT_MODE_ALL || _shuffleModeEnabled.value) && _queue.value.isNotEmpty()) {
@@ -324,12 +387,10 @@ class PlayerController(private val context: Context) {
 
     fun skipPrevious() {
         if (_queue.value.isEmpty()) return
-
         if (exoPlayer.currentPosition > 3000L) {
             exoPlayer.seekTo(0L)
             return
         }
-
         if (exoPlayer.hasPreviousMediaItem()) {
             exoPlayer.seekToPreviousMediaItem()
         } else if (_repeatMode.value == Player.REPEAT_MODE_ALL && _queue.value.isNotEmpty()) {
@@ -342,8 +403,9 @@ class PlayerController(private val context: Context) {
     }
 
     fun seekTo(positionMs: Long) {
-        exoPlayer.seekTo(positionMs)
-        _currentPositionMs.value = positionMs
+        val clamped = positionMs.coerceIn(0L, _durationMs.value.coerceAtLeast(0L))
+        exoPlayer.seekTo(clamped)
+        _currentPositionMs.value = clamped
     }
 
     fun setVolume(volume: Float) {
@@ -358,7 +420,7 @@ class PlayerController(private val context: Context) {
                     _currentPositionMs.value = exoPlayer.currentPosition.coerceAtLeast(0L)
                     _durationMs.value = exoPlayer.duration.coerceAtLeast(0L)
                 }
-                delay(500)
+                delay(400)
             }
         }
     }

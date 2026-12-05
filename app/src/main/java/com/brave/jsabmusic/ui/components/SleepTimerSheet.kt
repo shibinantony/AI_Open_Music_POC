@@ -7,13 +7,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -29,7 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.brave.jsabmusic.timer.SleepTimerManager
 import com.brave.jsabmusic.ui.theme.AmoledBlack
 import com.brave.jsabmusic.ui.theme.AmoledCard
-import com.brave.jsabmusic.ui.theme.SaavnTeal
+import com.brave.jsabmusic.ui.theme.SovereignBlue
 import com.brave.jsabmusic.ui.theme.TextPrimary
 import com.brave.jsabmusic.ui.theme.TextSecondary
 import java.util.Locale
@@ -55,7 +58,7 @@ fun SleepTimerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(24.dp),
+                .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
@@ -65,18 +68,29 @@ fun SleepTimerSheet(
                 Icon(
                     imageVector = Icons.Default.Bedtime,
                     contentDescription = "Sleep Timer",
-                    tint = SaavnTeal,
-                    modifier = Modifier.padding(end = 12.dp)
+                    tint = SovereignBlue,
+                    modifier = Modifier.padding(end = 10.dp)
                 )
                 Text(
                     text = "Sleep Timer",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextPrimary
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
                 )
+                IconButton(
+                    onClick = onDismissRequest,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close Sleep Timer",
+                        tint = TextPrimary
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             if (isRunning) {
                 val minutes = remainingSeconds / 60
@@ -85,10 +99,10 @@ fun SleepTimerSheet(
                     text = String.format(Locale.US, "%02d:%02d", minutes, seconds),
                     fontSize = 44.sp,
                     fontWeight = FontWeight.Bold,
-                    color = SaavnTeal
+                    color = SovereignBlue
                 )
                 Text(
-                    text = "Audio will fade out smoothly in the final 30 seconds",
+                    text = "Audio fades out smoothly in the final 30 seconds",
                     fontSize = 13.sp,
                     color = TextSecondary,
                     modifier = Modifier.padding(top = 8.dp)
