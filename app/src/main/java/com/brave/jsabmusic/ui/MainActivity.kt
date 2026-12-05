@@ -271,13 +271,15 @@ fun MainPlayerScreen(
     var selectedLanguage by remember { mutableStateOf(MusicLanguage.ALL) }
     var homeFeed by remember { mutableStateOf(JioSaavnApiClient.getCachedFeed(MusicLanguage.ALL)) }
     var releaseRadarSongs by remember { mutableStateOf(homeFeed?.releaseRadarSongs ?: emptyList()) }
+    var visibleReleaseCount by remember { mutableIntStateOf(5) }
     var mostPlayedSongs by remember { mutableStateOf(homeFeed?.mostPlayedSongs ?: emptyList()) }
-    var visibleMostPlayedCount by remember { mutableIntStateOf(10) }
+    var visibleMostPlayedCount by remember { mutableIntStateOf(5) }
     var releaseRadarPage by remember { mutableIntStateOf(1) }
     var hasMoreReleases by remember { mutableStateOf(true) }
     var isReleasesLoadingMore by remember { mutableStateOf(false) }
     var isFeedLoading by remember { mutableStateOf(homeFeed == null) }
     var manualRefreshCounter by remember { mutableIntStateOf(0) }
+    var lastHandledRefreshCounter by remember { mutableIntStateOf(0) }
 
     // Modal sheets
     var showEqualizer by remember { mutableStateOf(false) }
@@ -354,13 +356,17 @@ fun MainPlayerScreen(
         }
     }
 
-    // Load live Release Radar & Worldwide Most Played Hits whenever section, day, or manual refresh changes
+    // Load live Release Radar & Per-Language Most Played Hits whenever section, day, or manual refresh changes
     LaunchedEffect(selectedLanguage, dayRefreshTick, manualRefreshCounter) {
+        val isManualRefresh = manualRefreshCounter != lastHandledRefreshCounter
+        lastHandledRefreshCounter = manualRefreshCounter
+
         releaseRadarPage = 1
-        visibleMostPlayedCount = 10
+        visibleReleaseCount = 5
+        visibleMostPlayedCount = 5
         hasMoreReleases = true
 
-        val cached = if (manualRefreshCounter == 0) JioSaavnApiClient.getCachedFeed(selectedLanguage) else null
+        val cached = if (!isManualRefresh) JioSaavnApiClient.getCachedFeed(selectedLanguage) else null
         if (cached != null) {
             homeFeed = cached
             releaseRadarSongs = cached.releaseRadarSongs
@@ -378,7 +384,7 @@ fun MainPlayerScreen(
         try {
             val live = JioSaavnApiClient.getHomeFeedForLanguage(
                 language = selectedLanguage,
-                forceRefresh = manualRefreshCounter > 0
+                forceRefresh = isManualRefresh
             )
             homeFeed = live
             releaseRadarSongs = live.releaseRadarSongs
@@ -448,6 +454,11 @@ fun MainPlayerScreen(
     }
 
     fun loadMoreReleases() {
+        val visibleNonDislikedCount = releaseRadarSongs.count { it.id !in dislikedIds }
+        if (visibleReleaseCount < visibleNonDislikedCount) {
+            visibleReleaseCount = (visibleReleaseCount + 5).coerceAtMost(visibleNonDislikedCount)
+            return
+        }
         if (isReleasesLoadingMore || !hasMoreReleases) return
         scope.launch {
             isReleasesLoadingMore = true
@@ -463,6 +474,7 @@ fun MainPlayerScreen(
                         .thenByDescending { it.playCount }
                 )
                 releaseRadarPage = nextPage
+                visibleReleaseCount += 5
                 if (more.size < 5) hasMoreReleases = false
             }
             isReleasesLoadingMore = false
@@ -821,6 +833,7 @@ fun MainPlayerScreen(
                         selectedLanguage = selectedLanguage,
                         homeFeed = homeFeed,
                         releaseRadarSongs = releaseRadarSongs,
+                        visibleReleaseCount = visibleReleaseCount,
                         mostPlayedSongs = mostPlayedSongs,
                         visibleMostPlayedCount = visibleMostPlayedCount,
                         recentlyListened = recentlyListened,
@@ -847,7 +860,7 @@ fun MainPlayerScreen(
                             manualRefreshCounter += 1
                         },
                         onLoadMoreReleases = { loadMoreReleases() },
-                        onShowMoreHits = { visibleMostPlayedCount += 15 },
+                        onShowMoreHits = { visibleMostPlayedCount += 10 },
                         onAlbumClick = { openAlbumDetail(it) },
                         onArtistClick = { openArtistDetail(it) },
                         onPlaylistClick = { openPlaylistDetail(it) },

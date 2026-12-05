@@ -84,6 +84,7 @@ class PlayerController(private val context: Context) {
     private var currentIndex = 0
     private var suppressNextTransitionCallback = false
     private val attemptedFallbackIds = mutableSetOf<String>()
+    private var originalQueue: List<SongItem> = emptyList()
 
     init {
         exoPlayer.addListener(object : Player.Listener {
@@ -108,6 +109,8 @@ class PlayerController(private val context: Context) {
                 val song = _queue.value.find { it.id == mediaId } ?: return
                 _currentSong.value = song
                 currentIndex = _queue.value.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                _currentPositionMs.value = 0L
+                _durationMs.value = (song.durationSeconds * 1000L).coerceAtLeast(0L)
                 loadArtworkBytesForLockscreen(song)
 
                 if (suppressNextTransitionCallback) {
@@ -232,9 +235,12 @@ class PlayerController(private val context: Context) {
             if (mediaItems.isEmpty()) return
             val targetIdx = playlist.indexOfFirst { it.id == song.id }.coerceIn(0, mediaItems.size - 1)
             suppressNextTransitionCallback = true
+            originalQueue = playlist
             _queue.value = playlist
             currentIndex = targetIdx
             _currentSong.value = playlist[targetIdx]
+            _currentPositionMs.value = 0L
+            _durationMs.value = (playlist[targetIdx].durationSeconds * 1000L).coerceAtLeast(0L)
             exoPlayer.setMediaItems(mediaItems, targetIdx, 0L)
             exoPlayer.repeatMode = _repeatMode.value
             exoPlayer.shuffleModeEnabled = false
@@ -254,9 +260,14 @@ class PlayerController(private val context: Context) {
             val safeIndex = validSongs.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
             val targetSong = validSongs[safeIndex]
 
+            if (!_shuffleModeEnabled.value) {
+                originalQueue = validSongs
+            }
             _queue.value = validSongs
             currentIndex = safeIndex
             _currentSong.value = targetSong
+            _currentPositionMs.value = 0L
+            _durationMs.value = (targetSong.durationSeconds * 1000L).coerceAtLeast(0L)
 
             val mediaItems = validSongs.mapNotNull { createMediaItem(it) }
             if (mediaItems.isNotEmpty()) {
@@ -326,8 +337,13 @@ class PlayerController(private val context: Context) {
 
         val current = _currentSong.value ?: return
         val currentQ = _queue.value
-        if (nextState && currentQ.size > 1) {
-            val remaining = currentQ.filter { it.id != current.id }.shuffled()
+        if (currentQ.size > 1) {
+            val remaining = if (nextState) {
+                currentQ.filter { it.id != current.id }.shuffled()
+            } else {
+                val base = if (originalQueue.isNotEmpty()) originalQueue else currentQ
+                base.filter { it.id != current.id }
+            }
             val newQueue = listOf(current) + remaining
             _queue.value = newQueue
             currentIndex = 0

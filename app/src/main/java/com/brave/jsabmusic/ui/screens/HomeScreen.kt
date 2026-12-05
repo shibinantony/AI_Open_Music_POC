@@ -68,6 +68,7 @@ fun HomeScreen(
     selectedLanguage: MusicLanguage,
     homeFeed: LanguageHomeFeed?,
     releaseRadarSongs: List<SongItem>,
+    visibleReleaseCount: Int,
     mostPlayedSongs: List<SongItem>,
     visibleMostPlayedCount: Int,
     recentlyListened: List<SongItem>,
@@ -92,17 +93,20 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val likedIds = remember(likedSongs) { likedSongs.map { it.id }.toSet() }
-    val visibleReleases = remember(releaseRadarSongs, dislikedIds) {
+    val visibleReleasesAll = remember(releaseRadarSongs, dislikedIds) {
         releaseRadarSongs.filter { it.id !in dislikedIds }
+    }
+    val shownReleases = remember(visibleReleasesAll, visibleReleaseCount) {
+        visibleReleasesAll.take(visibleReleaseCount)
     }
     val visibleMostPlayedAll = remember(mostPlayedSongs, dislikedIds) {
         mostPlayedSongs.filter { it.id !in dislikedIds }
     }
-    val visibleRecent = remember(recentlyListened, dislikedIds) {
-        recentlyListened.filter { it.id !in dislikedIds }
-    }
     val shownMostPlayed = remember(visibleMostPlayedAll, visibleMostPlayedCount) {
         visibleMostPlayedAll.take(visibleMostPlayedCount)
+    }
+    val visibleRecent = remember(recentlyListened, dislikedIds) {
+        recentlyListened.filter { it.id !in dislikedIds }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -143,7 +147,7 @@ fun HomeScreen(
             onLanguageSelected = onLanguageSelected
         )
 
-        if (isFeedLoading && (visibleReleases.isNotEmpty() || shownMostPlayed.isNotEmpty())) {
+        if (isFeedLoading && (visibleReleasesAll.isNotEmpty() || shownMostPlayed.isNotEmpty())) {
             LinearProgressIndicator(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -154,7 +158,7 @@ fun HomeScreen(
             )
         }
 
-        if (isFeedLoading && visibleReleases.isEmpty() && shownMostPlayed.isEmpty()) {
+        if (isFeedLoading && visibleReleasesAll.isEmpty() && shownMostPlayed.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -165,7 +169,7 @@ fun HomeScreen(
                     CircularProgressIndicator(color = SovereignBlue)
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "Loading ${selectedLanguage.displayName} Release Radar & Hits...",
+                        text = "Loading ${selectedLanguage.displayName} Release Radar & Most Played...",
                         color = TextSecondary,
                         fontSize = 13.sp
                     )
@@ -174,7 +178,7 @@ fun HomeScreen(
             return
         }
 
-        if (!isFeedLoading && visibleReleases.isEmpty() && shownMostPlayed.isEmpty()) {
+        if (!isFeedLoading && visibleReleasesAll.isEmpty() && shownMostPlayed.isEmpty()) {
             EmptyState(
                 message = "Unable to load ${selectedLanguage.displayName} feed. Check your network connection and retry.",
                 modifier = Modifier
@@ -242,8 +246,8 @@ fun HomeScreen(
                 }
             }
 
-            // ── Section 1: Release Radar (Latest Releases for Selected Language) ──
-            if (visibleReleases.isNotEmpty()) {
+            // ── Section 1: Release Radar (Latest Releases for Selected Language, 5 first) ──
+            if (shownReleases.isNotEmpty()) {
                 item {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -264,15 +268,19 @@ fun HomeScreen(
                         )
                     }
                     PlayAllHeaderRow(
-                        title = "Latest in ${selectedLanguage.displayName}",
+                        title = if (selectedLanguage == MusicLanguage.ALL) {
+                            "Latest Releases · All Languages"
+                        } else {
+                            "Latest in ${selectedLanguage.displayName}"
+                        },
                         subtitle = "Freshly released tracks · Refreshed daily",
-                        onPlayAll = { playerController.playAll(visibleReleases, shuffle = false) },
-                        onShuffleAll = { playerController.playAll(visibleReleases, shuffle = true) },
-                        isEnabled = visibleReleases.isNotEmpty()
+                        onPlayAll = { playerController.playAll(visibleReleasesAll, shuffle = false) },
+                        onShuffleAll = { playerController.playAll(visibleReleasesAll, shuffle = true) },
+                        isEnabled = visibleReleasesAll.isNotEmpty()
                     )
                 }
 
-                items(visibleReleases, key = { "rr_${it.id}" }) { song ->
+                items(shownReleases, key = { "rr_${it.id}" }) { song ->
                     SongRowItem(
                         song = song,
                         isCurrentlyPlaying = currentSong?.id == song.id && isPlaying,
@@ -285,14 +293,14 @@ fun HomeScreen(
                             playerController.removeSongFromQueue(song.id)
                         },
                         onRadioPlay = { onRadioPlay(song) },
-                        onClick = { playerController.playSong(song, visibleReleases) }
+                        onClick = { playerController.playSong(song, visibleReleasesAll) }
                     )
                 }
 
-                if (hasMoreReleases) {
+                if (shownReleases.size < visibleReleasesAll.size || hasMoreReleases) {
                     item {
                         LoadMoreButton(
-                            label = "Load More Releases",
+                            label = "Show More Releases",
                             isLoading = isReleasesLoadingMore,
                             onClick = onLoadMoreReleases
                         )
@@ -300,8 +308,9 @@ fun HomeScreen(
                 }
             }
 
-            // ── Section 2: Most Played Hits Worldwide (Ranked by Play Count) ──
+            // ── Section 2: Most Played (5 first per Language Section, Worldwide on All) ──
             if (shownMostPlayed.isNotEmpty()) {
+                val isGlobalTab = selectedLanguage == MusicLanguage.ALL || selectedLanguage == MusicLanguage.INTERNATIONAL
                 item {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -315,15 +324,27 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "WORLDWIDE HITS",
+                            text = if (selectedLanguage == MusicLanguage.ALL) {
+                                "MOST PLAYED WORLDWIDE"
+                            } else {
+                                "MOST PLAYED · ${selectedLanguage.displayName.uppercase()}"
+                            },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = SovereignBlue
                         )
                     }
                     PlayAllHeaderRow(
-                        title = "Most Played · ${selectedLanguage.displayName}",
-                        subtitle = "Ranked by worldwide plays · Refreshed daily",
+                        title = if (selectedLanguage == MusicLanguage.ALL) {
+                            "Most Played Worldwide"
+                        } else {
+                            "Most Played ${selectedLanguage.displayName}"
+                        },
+                        subtitle = if (isGlobalTab) {
+                            "Highest played tracks globally · Refreshed daily"
+                        } else {
+                            "Top played ${selectedLanguage.displayName} tracks · Refreshed daily"
+                        },
                         onPlayAll = { playerController.playAll(visibleMostPlayedAll, shuffle = false) },
                         onShuffleAll = { playerController.playAll(visibleMostPlayedAll, shuffle = true) },
                         isEnabled = visibleMostPlayedAll.isNotEmpty()

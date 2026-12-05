@@ -264,7 +264,7 @@ object JioSaavnApiClient {
 
         chartIds.addAll(language.worldwideChartIds)
 
-        val targetCharts = chartIds.take(4).toList()
+        val targetCharts = chartIds.take(6).toList()
         val fetchedCharts = targetCharts.map { pid ->
             async(Dispatchers.IO) {
                 fetchPlaylistPageSongs(pid, page = 1, count = 30)

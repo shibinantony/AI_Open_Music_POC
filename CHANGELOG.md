@@ -14,7 +14,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 - **Per-Language Release Radar (`FeedCurator.curateReleaseRadar`):** Aggregates `content.getAlbums` and `webapi.getLaunchData` per section (`All`, `Malayalam`, `Tamil`, `Hindi`, `English`, `Kannada`, `International`, `Others`), expands top newest album releases in parallel, enforces strict language filtering, sorts newest-first by release date, and supports paginated **Load More Releases**.
-- **Worldwide Most Played Hits (`FeedCurator.curateMostPlayedHits`):** Ranks tracks strictly by worldwide `play_count` descending across verified section and global charts with `#1..N` badges, formatted play counts, daily calendar rollover + 6-hour TTL, and disk snapshot persistence.
+- **Per-Section Most Played Hits (`FeedCurator.curateMostPlayedHits`):** Displays the top 5 highest-played tracks first under each tab (**Most Played Worldwide** under `All`, **Most Played Malayalam** under `Malayalam`, **Most Played Hindi** under `Hindi`, **Most Played Tamil** under `Tamil`, etc.) with `#1..N` rank badges, formatted play counts, expandable **Show More Hits**, daily calendar rollover + 6-hour TTL, and disk snapshot persistence.
 - **Automated JVM Unit Tests:** Added `FeedCuratorAndResolverTest` covering DES decryption, metadata parsing, Release Radar date sorting/language filtering, and Worldwide Hits play-count ranking; integrated `testDebugUnitTest` into CI.
 - **Modular UI Architecture:** Split monolithic activity into `HomeScreen`, `SearchScreen`, `LibraryScreens`, `SharedComponents`, and `UserProfileSheet`, plus system `BackHandler` navigation.
 
