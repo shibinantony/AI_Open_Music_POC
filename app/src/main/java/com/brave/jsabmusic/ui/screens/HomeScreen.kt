@@ -98,6 +98,9 @@ fun HomeScreen(
     val visibleMostPlayedAll = remember(mostPlayedSongs, dislikedIds) {
         mostPlayedSongs.filter { it.id !in dislikedIds }
     }
+    val visibleRecent = remember(recentlyListened, dislikedIds) {
+        recentlyListened.filter { it.id !in dislikedIds }
+    }
     val shownMostPlayed = remember(visibleMostPlayedAll, visibleMostPlayedCount) {
         visibleMostPlayedAll.take(visibleMostPlayedCount)
     }
@@ -189,9 +192,6 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // Jump Back In Quick Picks Grid
-            val visibleRecent = remember(recentlyListened, dislikedIds) {
-                recentlyListened.filter { it.id !in dislikedIds }
-            }
             val quickPicks = visibleRecent.take(4)
             if (quickPicks.size >= 2) {
                 item {
