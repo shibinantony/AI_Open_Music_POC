@@ -43,12 +43,14 @@ class FirebaseSyncManager(private val context: Context) {
 
     private val tag = "FirebaseSyncManager"
     private val scope = CoroutineScope(Dispatchers.IO + Job())
+    private val localStoreDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("jsab_local_store", Context.MODE_PRIVATE)
 
     private var auth: FirebaseAuth? = null
     private var firestore: FirebaseFirestore? = null
+    private var lastSyncedUid: String? = null
 
     private val _currentUser = MutableStateFlow<UserProfile?>(null)
     val currentUser: StateFlow<UserProfile?> = _currentUser.asStateFlow()
@@ -137,11 +139,11 @@ class FirebaseSyncManager(private val context: Context) {
     }
 
     fun toggleLike(song: SongItem) {
-        val current = getLikedSongs().toMutableList()
+        val current = _likedSongs.value.toMutableList()
         val existing = current.find { it.id == song.id }
         if (existing != null) current.remove(existing) else current.add(0, song)
-        setLikedSongs(current)
-        _likedSongs.value = getLikedSongs()
+        _likedSongs.value = current
+        scope.launch(localStoreDispatcher) { setLikedSongs(current) }
 
         val uid = _currentUser.value?.uid ?: return
         val db = firestore ?: return
@@ -176,18 +178,22 @@ class FirebaseSyncManager(private val context: Context) {
 
     fun toggleDislike(song: SongItem) {
         val current = _dislikedIds.value.toMutableSet()
+        var updatedLiked: List<SongItem>? = null
         if (current.contains(song.id)) {
             current.remove(song.id)
         } else {
             current.add(song.id)
-            val liked = getLikedSongs().toMutableList()
+            val liked = _likedSongs.value.toMutableList()
             if (liked.removeAll { it.id == song.id }) {
-                setLikedSongs(liked)
                 _likedSongs.value = liked
+                updatedLiked = liked
             }
         }
-        saveDislikedIds(current)
         _dislikedIds.value = current
+        scope.launch(localStoreDispatcher) {
+            saveDislikedIds(current)
+            updatedLiked?.let { setLikedSongs(it) }
+        }
 
         val uid = _currentUser.value?.uid ?: return
         val db = firestore ?: return
@@ -228,12 +234,12 @@ class FirebaseSyncManager(private val context: Context) {
     }
 
     fun recordSongPlayed(song: SongItem) {
-        val current = getRecentlyListened().toMutableList()
+        val current = _recentlyListened.value.toMutableList()
         current.removeAll { it.id == song.id }
         current.add(0, song)
         val pruned = current.take(200)
-        setHistorySongs(pruned)
         _recentlyListened.value = pruned
+        scope.launch(localStoreDispatcher) { setHistorySongs(pruned) }
 
         val uid = _currentUser.value?.uid ?: return
         val db = firestore ?: return
@@ -248,13 +254,16 @@ class FirebaseSyncManager(private val context: Context) {
     }
 
     fun saveLastSession(song: SongItem, queue: List<SongItem>) {
-        try {
-            val sessionJson = JSONObject().apply {
-                put("last_song", songToJson(song))
-                put("queue", JSONArray().also { arr -> queue.take(30).forEach { arr.put(songToJson(it)) } })
-            }
-            prefs.edit().putString("last_session", sessionJson.toString()).apply()
-        } catch (_: Exception) {}
+        val queueSnapshot = queue.take(30)
+        scope.launch(localStoreDispatcher) {
+            try {
+                val sessionJson = JSONObject().apply {
+                    put("last_song", songToJson(song))
+                    put("queue", JSONArray().also { arr -> queueSnapshot.forEach { arr.put(songToJson(it)) } })
+                }
+                prefs.edit().putString("last_session", sessionJson.toString()).apply()
+            } catch (_: Exception) {}
+        }
 
         val uid = _currentUser.value?.uid ?: return
         val db = firestore ?: return
@@ -262,7 +271,7 @@ class FirebaseSyncManager(private val context: Context) {
             try {
                 val sessionMap = hashMapOf(
                     "lastSong" to songToMap(song),
-                    "queue" to queue.take(30).map { songToMap(it) },
+                    "queue" to queueSnapshot.map { songToMap(it) },
                     "updatedAt" to System.currentTimeMillis()
                 )
                 db.collection("users").document(uid).collection("session").document("last_played")
@@ -273,35 +282,36 @@ class FirebaseSyncManager(private val context: Context) {
         }
     }
 
-    suspend fun restoreLastSession(): Pair<SongItem, List<SongItem>>? {
-        try {
-            val json = prefs.getString("last_session", null)
-            if (json != null) {
-                val obj = JSONObject(json)
-                val song = parseSongFromJson(obj.optJSONObject("last_song"))
-                val queueArr = obj.optJSONArray("queue")
-                val queue = if (queueArr != null) {
-                    (0 until queueArr.length()).mapNotNull { parseSongFromJson(queueArr.getJSONObject(it)) }
-                } else emptyList()
-                if (song != null && queue.isNotEmpty()) return Pair(song, queue)
-            }
-        } catch (_: Exception) {}
+    suspend fun restoreLastSession(): Pair<SongItem, List<SongItem>>? =
+        kotlinx.coroutines.withContext(localStoreDispatcher) {
+            try {
+                val json = prefs.getString("last_session", null)
+                if (json != null) {
+                    val obj = JSONObject(json)
+                    val song = parseSongFromJson(obj.optJSONObject("last_song"))
+                    val queueArr = obj.optJSONArray("queue")
+                    val queue = if (queueArr != null) {
+                        (0 until queueArr.length()).mapNotNull { parseSongFromJson(queueArr.getJSONObject(it)) }
+                    } else emptyList()
+                    if (song != null && queue.isNotEmpty()) return@withContext Pair(song, queue)
+                }
+            } catch (_: Exception) {}
 
-        val uid = _currentUser.value?.uid ?: return null
-        val db = firestore ?: return null
-        return try {
-            val doc = db.collection("users").document(uid).collection("session").document("last_played").get().await()
-            if (doc.exists()) {
-                val lastSong = parseSongItem(doc.get("lastSong") as? Map<*, *>)
-                val queueList = doc.get("queue") as? List<*>
-                val queue = queueList?.mapNotNull { (it as? Map<*, *>)?.let { m -> parseSongItem(m) } } ?: emptyList()
-                if (lastSong != null && queue.isNotEmpty()) Pair(lastSong, queue) else null
-            } else null
-        } catch (e: Exception) {
-            Log.e(tag, "Error restoring session from Firestore", e)
-            null
+            val uid = _currentUser.value?.uid ?: return@withContext null
+            val db = firestore ?: return@withContext null
+            try {
+                val doc = db.collection("users").document(uid).collection("session").document("last_played").get().await()
+                if (doc.exists()) {
+                    val lastSong = parseSongItem(doc.get("lastSong") as? Map<*, *>)
+                    val queueList = doc.get("queue") as? List<*>
+                    val queue = queueList?.mapNotNull { (it as? Map<*, *>)?.let { m -> parseSongItem(m) } } ?: emptyList()
+                    if (lastSong != null && queue.isNotEmpty()) Pair(lastSong, queue) else null
+                } else null
+            } catch (e: Exception) {
+                Log.e(tag, "Error restoring session from Firestore", e)
+                null
+            }
         }
-    }
 
     private fun initLocalSession() {
         val profile = getUserProfile()
@@ -362,8 +372,13 @@ class FirebaseSyncManager(private val context: Context) {
         }
     }
 
-    fun syncAllToCloud(uid: String) {
+    fun syncAllToCloud(uid: String, force: Boolean = false) {
         val db = firestore ?: return
+        if (!force && lastSyncedUid == uid) return
+        lastSyncedUid = uid
+        val likedSnapshot = _likedSongs.value
+        val recentSnapshot = _recentlyListened.value
+        val dislikedSnapshot = _dislikedIds.value
         scope.launch {
             try {
                 val user = _currentUser.value
@@ -377,19 +392,20 @@ class FirebaseSyncManager(private val context: Context) {
                 )
                 db.collection("users").document(uid).set(profileMap, SetOptions.merge()).await()
 
-                for (song in getLikedSongs()) {
+                for (song in likedSnapshot) {
                     db.collection("users").document(uid).collection("liked_songs").document(song.id)
                         .set(songToMap(song).apply { put("likedAt", System.currentTimeMillis()) })
                 }
-                for (song in getRecentlyListened()) {
+                for (song in recentSnapshot) {
                     db.collection("users").document(uid).collection("history").document(song.id)
                         .set(songToMap(song).apply { put("playedAt", System.currentTimeMillis()) })
                 }
-                for (dislikedId in getDislikedIds()) {
+                for (dislikedId in dislikedSnapshot) {
                     db.collection("users").document(uid).collection("disliked_songs").document(dislikedId)
                         .set(hashMapOf("dislikedId" to dislikedId, "dislikedAt" to System.currentTimeMillis()))
                 }
             } catch (e: Exception) {
+                if (lastSyncedUid == uid) lastSyncedUid = null
                 Log.e(tag, "Error syncing data to cloud: ${e.message}")
             }
         }
@@ -411,9 +427,9 @@ class FirebaseSyncManager(private val context: Context) {
                 .addSnapshotListener { snapshot, error ->
                     if (error != null) { Log.e(tag, "Liked songs listener error: ${error.message}"); return@addSnapshotListener }
                     val remoteSongs = snapshot?.documents?.mapNotNull { parseSongItem(it.data) } ?: emptyList()
-                    if (remoteSongs.isNotEmpty()) {
-                        setLikedSongs(remoteSongs)
-                        _likedSongs.value = getLikedSongs()
+                    if (remoteSongs.isNotEmpty() && remoteSongs != _likedSongs.value) {
+                        _likedSongs.value = remoteSongs
+                        scope.launch(localStoreDispatcher) { setLikedSongs(remoteSongs) }
                     }
                 }
         } catch (e: Exception) { Log.e(tag, "Failed to attach liked songs listener", e) }
@@ -426,9 +442,9 @@ class FirebaseSyncManager(private val context: Context) {
                 .addSnapshotListener { snapshot, error ->
                     if (error != null) { Log.e(tag, "History listener error: ${error.message}"); return@addSnapshotListener }
                     val remoteSongs = snapshot?.documents?.mapNotNull { parseSongItem(it.data) } ?: emptyList()
-                    if (remoteSongs.isNotEmpty()) {
-                        setHistorySongs(remoteSongs)
-                        _recentlyListened.value = getRecentlyListened()
+                    if (remoteSongs.isNotEmpty() && remoteSongs != _recentlyListened.value) {
+                        _recentlyListened.value = remoteSongs
+                        scope.launch(localStoreDispatcher) { setHistorySongs(remoteSongs) }
                     }
                 }
         } catch (e: Exception) { Log.e(tag, "Failed to attach history listener", e) }
@@ -440,8 +456,10 @@ class FirebaseSyncManager(private val context: Context) {
                     val remoteDisliked = snapshot?.documents?.mapNotNull { it.id }?.toSet() ?: emptySet()
                     if (remoteDisliked.isNotEmpty()) {
                         val merged = (_dislikedIds.value + remoteDisliked).toSet()
-                        saveDislikedIds(merged)
-                        _dislikedIds.value = merged
+                        if (merged != _dislikedIds.value) {
+                            _dislikedIds.value = merged
+                            scope.launch(localStoreDispatcher) { saveDislikedIds(merged) }
+                        }
                     }
                 }
         } catch (e: Exception) { Log.e(tag, "Failed to attach disliked songs listener", e) }
@@ -452,7 +470,7 @@ class FirebaseSyncManager(private val context: Context) {
         val profile = UserProfile(uid = uid, displayName = displayName, email = email, photoUrl = photoUrl, isAnonymous = false)
         _currentUser.value = profile
         saveUserProfile(uid, displayName, email, photoUrl, false)
-        syncAllToCloud(uid)
+        syncAllToCloud(uid, force = true)
         attachFirestoreListeners(uid)
     }
 
@@ -471,7 +489,7 @@ class FirebaseSyncManager(private val context: Context) {
                     )
                     _currentUser.value = profile
                     saveUserProfile(profile.uid, profile.displayName, profile.email, profile.photoUrl, false)
-                    syncAllToCloud(profile.uid); attachFirestoreListeners(profile.uid); onComplete(true, null)
+                    syncAllToCloud(profile.uid, force = true); attachFirestoreListeners(profile.uid); onComplete(true, null)
                 } else {
                     authInstance.signInWithCredential(credential).addOnCompleteListener { signInTask ->
                         if (signInTask.isSuccessful) {
@@ -483,7 +501,7 @@ class FirebaseSyncManager(private val context: Context) {
                             )
                             _currentUser.value = profile
                             saveUserProfile(profile.uid, profile.displayName, profile.email, profile.photoUrl, false)
-                            syncAllToCloud(profile.uid); attachFirestoreListeners(profile.uid); onComplete(true, null)
+                            syncAllToCloud(profile.uid, force = true); attachFirestoreListeners(profile.uid); onComplete(true, null)
                         } else { onComplete(false, signInTask.exception?.localizedMessage) }
                     }
                 }
@@ -499,7 +517,7 @@ class FirebaseSyncManager(private val context: Context) {
                     )
                     _currentUser.value = profile
                     saveUserProfile(profile.uid, profile.displayName, profile.email, profile.photoUrl, false)
-                    syncAllToCloud(profile.uid); attachFirestoreListeners(profile.uid); onComplete(true, null)
+                    syncAllToCloud(profile.uid, force = true); attachFirestoreListeners(profile.uid); onComplete(true, null)
                 } else { onComplete(false, task.exception?.localizedMessage) }
             }
         }
@@ -507,6 +525,7 @@ class FirebaseSyncManager(private val context: Context) {
 
     fun signOut() {
         detachFirestoreListeners()
+        lastSyncedUid = null
         clearUserProfile()
         try { auth?.signOut() } catch (_: Exception) {}
         val guestUid = getOrCreateUserId()

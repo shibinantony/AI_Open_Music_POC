@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,6 +44,13 @@ import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,8 +59,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,7 +111,7 @@ private val BROWSE_CATEGORIES = listOf(
 fun SearchScreen(
     searchQuery: String,
     selectedTab: Int,
-    searchFocusRequester: FocusRequester,
+    autoFocusRequestId: Int,
     songResults: List<SongItem>,
     albumResults: List<AlbumItem>,
     artistResults: List<ArtistItem>,
@@ -136,8 +146,38 @@ fun SearchScreen(
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val windowInfo = LocalWindowInfo.current
+    val searchFocusRequester = remember { FocusRequester() }
+    var isInputPlaced by remember { mutableStateOf(false) }
+    var isInputFocused by remember { mutableStateOf(false) }
+    var lastHandledFocusId by remember { mutableIntStateOf(0) }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    val visibleSongResults = remember(songResults, dislikedIds) {
+        songResults.filter { it.id !in dislikedIds }
+    }
+
+    // Request focus and show the soft keyboard exactly once after layout & window focus are ready
+    LaunchedEffect(autoFocusRequestId, isInputPlaced, windowInfo.isWindowFocused) {
+        if (autoFocusRequestId > lastHandledFocusId && isInputPlaced && windowInfo.isWindowFocused) {
+            lastHandledFocusId = autoFocusRequestId
+            if (!isInputFocused) {
+                withFrameNanos { }
+                try {
+                    searchFocusRequester.requestFocus()
+                } catch (_: IllegalStateException) {
+                    return@LaunchedEffect
+                }
+                withFrameNanos { }
+            }
+            keyboardController?.show()
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding()
+    ) {
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onQueryChange,
@@ -155,8 +195,11 @@ fun SearchScreen(
                 if (searchQuery.isNotEmpty()) {
                     IconButton(onClick = {
                         onClearQuery()
-                        searchFocusRequester.requestFocus()
-                        keyboardController?.show()
+                        if (!isInputFocused) {
+                            try {
+                                searchFocusRequester.requestFocus()
+                            } catch (_: IllegalStateException) { }
+                        }
                     }) {
                         Icon(
                             imageVector = Icons.Default.Clear,
@@ -185,10 +228,9 @@ fun SearchScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(searchFocusRequester)
+                .onGloballyPositioned { isInputPlaced = true }
                 .onFocusChanged { focusState ->
-                    if (focusState.isFocused) {
-                        keyboardController?.show()
-                    }
+                    isInputFocused = focusState.isFocused
                 }
         )
 
@@ -233,7 +275,7 @@ fun SearchScreen(
             } else {
                 when (selectedTab) {
                     0 -> SongList(
-                        songs = songResults.filter { it.id !in dislikedIds },
+                        songs = visibleSongResults,
                         currentSong = currentSong,
                         isPlaying = isPlaying,
                         likedSongs = likedSongs,
@@ -246,7 +288,7 @@ fun SearchScreen(
                         showPlayCount = true,
                         modifier = Modifier.weight(1f),
                         onSongClick = { song ->
-                            playerController.playSong(song, songResults.filter { it.id !in dislikedIds })
+                            playerController.playSong(song, visibleSongResults)
                         },
                         onRadioPlay = onSongRadio
                     )
@@ -291,7 +333,7 @@ fun SearchScreen(
                 columns = GridCells.Fixed(2),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 84.dp),
+                contentPadding = PaddingValues(bottom = 16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)

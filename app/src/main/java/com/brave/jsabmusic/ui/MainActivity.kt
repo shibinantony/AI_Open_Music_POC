@@ -23,13 +23,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,7 +67,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -239,14 +238,13 @@ fun MainPlayerScreen(
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val searchFocusRequester = remember { FocusRequester() }
     val context = LocalContext.current
 
     // Navigation state
     var currentSection by remember { mutableStateOf(MainNavSection.HOME) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedTab by remember { mutableIntStateOf(0) }
-    var shouldAutoFocusSearch by remember { mutableStateOf(false) }
+    var searchFocusRequestId by remember { mutableIntStateOf(0) }
 
     // Search results and pagination state
     var songResults by remember { mutableStateOf<List<SongItem>>(emptyList()) }
@@ -269,7 +267,7 @@ fun MainPlayerScreen(
 
     // Home feed state (Release Radar + Worldwide Most Played Hits)
     var selectedLanguage by remember { mutableStateOf(MusicLanguage.ALL) }
-    var homeFeed by remember { mutableStateOf(JioSaavnApiClient.getCachedFeed(MusicLanguage.ALL)) }
+    var homeFeed by remember { mutableStateOf(JioSaavnApiClient.getMemoryCachedFeed(MusicLanguage.ALL)) }
     var releaseRadarSongs by remember { mutableStateOf(homeFeed?.releaseRadarSongs ?: emptyList()) }
     var visibleReleaseCount by remember { mutableIntStateOf(5) }
     var mostPlayedSongs by remember { mutableStateOf(homeFeed?.mostPlayedSongs ?: emptyList()) }
@@ -288,17 +286,16 @@ fun MainPlayerScreen(
     var showUserProfile by remember { mutableStateOf(false) }
     var collectionDetail by remember { mutableStateOf<CollectionDetailState?>(null) }
 
-    // Reactive player and cloud states
+    // Reactive player and cloud states (positionMs/durationMs isolated inside MiniPlayerProgressBar)
     val currentSong by playerController.currentSong.collectAsState()
     val isPlaying by playerController.isPlaying.collectAsState()
-    val positionMs by playerController.currentPositionMs.collectAsState()
-    val durationMs by playerController.durationMs.collectAsState()
     val playbackError by playerController.playbackError.collectAsState()
     val isTimerRunning by sleepTimerManager.isTimerRunning.collectAsState()
     val currentUser by firebaseSyncManager.currentUser.collectAsState()
     val likedSongs by firebaseSyncManager.likedSongs.collectAsState()
     val recentlyListened by firebaseSyncManager.recentlyListened.collectAsState()
     val dislikedIds by firebaseSyncManager.dislikedIds.collectAsState()
+    val greeting = remember(dayRefreshTick, currentSection) { getTimeGreeting() }
 
     var searchJob by remember { mutableStateOf<Job?>(null) }
     var collectionJob by remember { mutableStateOf<Job?>(null) }
@@ -366,7 +363,7 @@ fun MainPlayerScreen(
         visibleMostPlayedCount = 5
         hasMoreReleases = true
 
-        val cached = if (!isManualRefresh) JioSaavnApiClient.getCachedFeed(selectedLanguage) else null
+        val cached = if (!isManualRefresh) JioSaavnApiClient.getCachedFeedAsync(selectedLanguage) else null
         if (cached != null) {
             homeFeed = cached
             releaseRadarSongs = cached.releaseRadarSongs
@@ -405,18 +402,6 @@ fun MainPlayerScreen(
                 }
             }
         } catch (_: Exception) {}
-    }
-
-    // Auto-focus Search input on entering Search tab
-    LaunchedEffect(currentSection, shouldAutoFocusSearch) {
-        if (currentSection == MainNavSection.SEARCH && shouldAutoFocusSearch) {
-            delay(60)
-            try {
-                searchFocusRequester.requestFocus()
-                keyboardController?.show()
-            } catch (_: Exception) {}
-            shouldAutoFocusSearch = false
-        }
     }
 
     fun triggerSearch(query: String) {
@@ -551,10 +536,7 @@ fun MainPlayerScreen(
 
     Scaffold(
         containerColor = AmoledBlack,
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+        modifier = Modifier.fillMaxSize(),
         bottomBar = {
             Column(
                 modifier = Modifier
@@ -567,7 +549,6 @@ fun MainPlayerScreen(
             ) {
                 currentSong?.let { active ->
                     val isSongLiked = likedSongs.any { it.id == active.id }
-                    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 
                     Surface(
                         modifier = Modifier
@@ -649,14 +630,7 @@ fun MainPlayerScreen(
                                     )
                                 }
                             }
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(2.dp),
-                                color = SovereignBlue,
-                                trackColor = Color(0xFF1E293B)
-                            )
+                            MiniPlayerProgressBar(playerController = playerController)
                         }
                     }
                 }
@@ -668,6 +642,7 @@ fun MainPlayerScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .navigationBarsPadding()
                             .padding(vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
@@ -687,7 +662,7 @@ fun MainPlayerScreen(
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         if (section == MainNavSection.SEARCH) {
-                                            shouldAutoFocusSearch = true
+                                            searchFocusRequestId += 1
                                         } else {
                                             focusManager.clearFocus()
                                             keyboardController?.hide()
@@ -721,6 +696,7 @@ fun MainPlayerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
                 .padding(horizontal = 16.dp)
         ) {
             // Top Greeting & Action Bar
@@ -743,7 +719,7 @@ fun MainPlayerScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = getTimeGreeting(),
+                            text = greeting,
                             fontSize = 19.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = TextPrimary
@@ -847,7 +823,7 @@ fun MainPlayerScreen(
                         hasMoreReleases = hasMoreReleases,
                         isReleasesLoadingMore = isReleasesLoadingMore,
                         onOpenSearch = {
-                            shouldAutoFocusSearch = true
+                            searchFocusRequestId += 1
                             currentSection = MainNavSection.SEARCH
                         },
                         onLanguageSelected = { lang ->
@@ -873,7 +849,7 @@ fun MainPlayerScreen(
                     SearchScreen(
                         searchQuery = searchQuery,
                         selectedTab = selectedTab,
-                        searchFocusRequester = searchFocusRequester,
+                        autoFocusRequestId = searchFocusRequestId,
                         songResults = songResults,
                         albumResults = albumResults,
                         artistResults = artistResults,
@@ -1097,4 +1073,20 @@ fun MainPlayerScreen(
             onDismissRequest = { showUserProfile = false }
         )
     }
+}
+
+@Composable
+private fun MiniPlayerProgressBar(playerController: PlayerController) {
+    val positionMs by playerController.currentPositionMs.collectAsState()
+    val durationMs by playerController.durationMs.collectAsState()
+    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+    LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp),
+        color = SovereignBlue,
+        trackColor = Color(0xFF1E293B)
+    )
 }

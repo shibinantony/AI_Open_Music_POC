@@ -1,4 +1,4 @@
-# AI Open Music Architecture (JSABMusic v5.0.0)
+# AI Open Music Architecture (JSABMusic v5.0.1)
 ### *Pure Native AndroidX Media3 Audio Player & 320 kbps Direct CDN Framework for Android 16 & Samsung One UI 8.5*
 
 [![Platform](https://img.shields.io/badge/Platform-Android%2014%20|%2015%20|%2016-3DDC84?logo=android&logoColor=white)](https://developer.android.com/about/versions/16)
@@ -6,11 +6,11 @@
 [![Audio Quality](https://img.shields.io/badge/Audio%20Fidelity-320%20kbps%20AAC-38BDF8?logo=audiomack&logoColor=white)](#4-core-technical-pillars)
 [![Cloud Sync](https://img.shields.io/badge/Cloud%20Sync-Firebase%20%2B%20Google%20Auth-FFCA28?logo=firebase&logoColor=black)](#4-core-technical-pillars)
 [![GitHub Releases](https://img.shields.io/github/v/release/shibinantony/AI_Open_Music_POC?color=38BDF8&label=Latest%20Release&logo=github)](https://github.com/shibinantony/AI_Open_Music_POC/releases/latest)
-[![Version](https://img.shields.io/badge/Version-v5.0.0-38BDF8)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v5.0.1-38BDF8)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 > ### [Download Latest Production APK from GitHub Releases](https://github.com/shibinantony/AI_Open_Music_POC/releases/latest)
-> **Direct APK Downloads:** [**`JSABMusic-v5.0.0-release.apk`**](https://github.com/shibinantony/AI_Open_Music_POC/releases/download/v5.0.0/JSABMusic-v5.0.0-release.apk) &bull; [**`JSABMusic-v5.0.0-debug.apk`**](https://github.com/shibinantony/AI_Open_Music_POC/releases/download/v5.0.0/JSABMusic-v5.0.0-debug.apk) &bull; [**View All Releases & Assets &rarr;**](https://github.com/shibinantony/AI_Open_Music_POC/releases)
+> **Direct APK Downloads:** [**`JSABMusic-v5.0.1-release.apk`**](https://github.com/shibinantony/AI_Open_Music_POC/releases/download/v5.0.1/JSABMusic-v5.0.1-release.apk) &bull; [**`JSABMusic-v5.0.1-debug.apk`**](https://github.com/shibinantony/AI_Open_Music_POC/releases/download/v5.0.1/JSABMusic-v5.0.1-debug.apk) &bull; [**View All Releases & Assets &rarr;**](https://github.com/shibinantony/AI_Open_Music_POC/releases)
 
 ---
 
@@ -22,7 +22,8 @@ Browser-based and WebView-wrapped mobile music clients suffer from systemic limi
 ### Architectural Solution
 **JSABMusic (`AI_Open_Music_POC`)** eliminates the WebView layer completely in favor of a **100% Pure Native Jetpack Compose + AndroidX Media3 (ExoPlayer)** architecture engineered specifically for **Samsung Galaxy S24 FE (Android 16 / Samsung One UI 8.5)**.
 
-In **v5.0.0**, the discovery, playback, and UI layers were rebuilt and audited end-to-end:
+In **v5.0.1**, Search responsiveness, IME handling, and UI-thread smoothness were hardened on top of the v5.0.0 architecture:
+* **Instant Search Keyboard & Edge-to-Edge IME Fix:** Replaced the racy `delay(60)` + duplicate `keyboardController.show()` sequence with deterministic post-layout, window-focus-aware auto-focus inside `SearchScreen`, restored `adjustResize` with `consumeWindowInsets(innerPadding)` + `imePadding()`, isolated 400 ms mini-player progress updates into `MiniPlayerProgressBar`, offloaded feed/JSON/DES/SharedPreferences work off the Main thread, reused Coil's shared `ImageLoader`, and bounded search HTTP timeouts (8 s per call / 10 s total song search budget).
 * **Per-Language Release Radar:** Replaced legacy static "Top 5" lookups with a dedicated Release Radar pipeline (`content.getAlbums` + `webapi.getLaunchData` + parallel album track expansion). Each language section (`All`, `Malayalam`, `Tamil`, `Hindi`, `English`, `Kannada`, `International`, `Others`) enforces strict language filtering, extracts `release_date` metadata, sorts strictly newest-first, and supports multi-page release pagination.
 * **Daily-Refreshed Most Played Hits (5 First per Section):** Aggregates verified charts for each language tab — **Most Played Worldwide** under `All`, **Most Played Hindi** under `Hindi`, **Most Played Malayalam** under `Malayalam`, **Most Played Tamil** under `Tamil`, etc. — deduplicates entries, displays the top 5 tracks first with rank & play volume (`376.8M plays`, `21.7M plays`), and supports expanding more hits with automatic midnight calendar rollover and 6-hour cache eviction.
 * **Protocol-Level 0% Advertisements & Direct 320 kbps CDN:** Decrypts media tokens via `DES/ECB/PKCS5Padding` (`MediaUrlResolver`) and streams unadulterated `320 kbps` (with automatic `160 kbps` fallback recovery) AAC/MP4 audio directly from `saavncdn.com`.
@@ -32,7 +33,7 @@ In **v5.0.0**, the discovery, playback, and UI layers were rebuilt and audited e
 
 ## 2. Architectural Comparison Matrix
 
-| Architectural Dimension | WebView Wrapper Approach | JSABMusic v5.0.0 (Pure Native Media3 + Firebase) |
+| Architectural Dimension | WebView Wrapper Approach | JSABMusic v5.0.1 (Pure Native Media3 + Firebase) |
 | :--- | :--- | :--- |
 | **Advertisement Suppression** | DOM / network script injection | **100% Ad-Free (Direct CDN Protocol Isolation)** |
 | **Release Discovery** | Static / misaligned chart index | **Per-Language Release Radar sorted newest-first** |
@@ -157,7 +158,7 @@ app/src/
 | **Minimum SDK** | Android 8.0 (API 26) |
 
 ### Installation Steps
-1. Download [**`JSABMusic-v5.0.0-release.apk`**](https://github.com/shibinantony/AI_Open_Music_POC/releases/download/v5.0.0/JSABMusic-v5.0.0-release.apk) on your device.
+1. Download [**`JSABMusic-v5.0.1-release.apk`**](https://github.com/shibinantony/AI_Open_Music_POC/releases/download/v5.0.1/JSABMusic-v5.0.1-release.apk) on your device.
 2. Open the APK from **My Files** or your browser downloads and grant **Install unknown apps** if prompted.
 3. Launch **JSAB Music** and tap **Allow** on the notification permission prompt to enable lock-screen and Always-On-Display media controls.
 
@@ -175,7 +176,7 @@ To prevent Samsung Device Care / Sleeping Apps from throttling background audio 
 | :--- | :--- |
 | **Release Radar (`HomeScreen`)** | Each language chip (`All`, `Malayalam`, `Tamil`, `Hindi`, `English`, `Kannada`, `International`, `Others`) isolates matching new releases, expands new albums, sorts newest-first, and supports **Play All**, **Shuffle**, and **Load More Releases**. |
 | **Worldwide Most Played Hits** | Ranked `#1..N` by `play_count` descending with formatted play counts, daily midnight rollover + 6h TTL refresh, and **Show More Hits** expansion. |
-| **Search & Pagination** | Zero-lag typing, clear button resets query/pagination, 4-tab parallel search (`Songs`, `Albums`, `Artists`, `Playlists`), **Browse Categories**, and **Load More** across all tabs. |
+| **Search & Pagination** | Instant single-shot auto-focus after layout/window focus, `adjustResize` + `imePadding()` edge-to-edge IME handling, isolated `MiniPlayerProgressBar` (no 400 ms search recomposition), bounded 8 s/10 s search timeouts, clear button resets query/pagination, 4-tab parallel search (`Songs`, `Albums`, `Artists`, `Playlists`), **Browse Categories**, and **Load More** across all tabs. |
 | **Now Playing & Mini-Player** | Live progress bar, non-stuttering scrubber seek (`onValueChangeFinished`), in-place Shuffle, Repeat (`Off -> All -> One`), Like, Dislike eviction, and auto-dismiss on empty queue. |
 | **Equalizer & Sleep Timer** | 5-band hardware DSP + Sub-Bass Boost + Reset to Flat button + Close button; Sleep Timer countdown with 30-second exponential fade-out. |
 | **Cloud Sync & Auth** | Guest session, Google Sign-In, Cloud Sync Profile modal, Sign Out listener cleanup, and paused session restore without history pollution. |

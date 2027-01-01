@@ -39,8 +39,8 @@ jobs:
       - name: Rename Output APKs for Direct Download
         run: |
           mkdir -p dist
-          find app/build/outputs/apk/release -name "*.apk" -exec cp {} dist/JSABMusic-v5.0.0-release.apk \;
-          find app/build/outputs/apk/debug -name "*.apk" -exec cp {} dist/JSABMusic-v5.0.0-debug.apk \;
+          find app/build/outputs/apk/release -name "*.apk" -exec cp {} dist/JSABMusic-v5.0.1-release.apk \;
+          find app/build/outputs/apk/debug -name "*.apk" -exec cp {} dist/JSABMusic-v5.0.1-debug.apk \;
 
       - name: Upload Release APK as Workflow Artifact
         uses: actions/upload-artifact@v4
@@ -53,24 +53,26 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         with:
-          tag_name: v5.0.0
-          name: "JSABMusic v5.0.0 — Release Radar, Worldwide Most Played Hits & Clean Architecture"
+          tag_name: v5.0.1
+          name: "JSABMusic v5.0.1 — Instant Search Keyboard, Edge-to-Edge IME & Responsiveness Fix"
           body: |
-            ### JSABMusic v5.0.0 — Release Radar, Worldwide Most Played Hits & Clean Architecture
+            ### JSABMusic v5.0.1 — Instant Search Keyboard, Edge-to-Edge IME & Responsiveness Fix
             **Engineered for Samsung Galaxy S24 FE (Android 14 / 15 / 16 & Samsung One UI 8.5)**
 
-            #### Core Architectural Improvements:
-            - **Release Radar per Language Section:** Replaced legacy "Today's Top 5" logic with a live Release Radar engine (`content.getAlbums` + `webapi.getLaunchData` + album track expansion) that isolates and surfaces the newest released tracks per section (`All`, `Malayalam`, `Tamil`, `Hindi`, `English`, `Kannada`, `International`, `Others`), sorted strictly by release date descending with daily refresh and pagination.
-            - **Worldwide Most Played Hits:** Ranked global and regional hit charts sorted strictly by worldwide `play_count`, showing track rank (`#1`, `#2`, ...) and formatted play counts (`376.8M plays`), refreshed automatically every calendar day.
-            - **Hardened Playback & Non-Stuttering UX:** Added passive paused session restoration (`restorePausedSession`), automatic 160 kbps fallback recovery on CDN errors, zero-stutter in-place queue shuffling, non-stuttering scrubber seek (`onValueChangeFinished`), and system Back navigation handling.
-            - **Clean Modular Codebase & Dead-Code Purge:** Removed legacy WebView assets, unused `webkit` dependencies, and redundant classes; modularized UI screens and added JVM unit tests (`testDebugUnitTest`).
+            #### Fixes & Performance Improvements:
+            - **Deterministic Search Auto-Focus & Keyboard Opening:** Moved focus handling inside `SearchScreen` waiting for layout placement and window focus (`onGloballyPositioned` + `LocalWindowInfo.isWindowFocused` + `withFrameNanos`) instead of a hardcoded `delay(60)` with swallowed exceptions. Removed the duplicate `keyboardController?.show()` call from `onFocusChanged` and simplified the Clear action so Samsung Keyboard / Gboard opens reliably on the first tap.
+            - **Edge-to-Edge IME Fix (`targetSdk 35`):** Switched `android:windowSoftInputMode` back to `adjustResize`, removed duplicate system-bar padding on `Scaffold`, moved `navigationBarsPadding()` onto the bottom nav bar surface, and added `consumeWindowInsets(innerPadding)` + `imePadding()` on `SearchScreen`.
+            - **Eliminated 400 ms Root Recomposition Storm:** Isolated `currentPositionMs` / `durationMs` collection into `MiniPlayerProgressBar` so playback progress ticks only recompose the 2 dp bar instead of `MainPlayerScreen`, `SearchScreen`, and `OutlinedTextField`. Memoized `getTimeGreeting()` and deduplicated `dislikedIds` filtering in `SearchScreen`.
+            - **Offloaded Main-Thread Feed, JSON, DES & Persistence Work:** Moved `getHomeFeedForLanguage`, `fetchMoreReleaseRadar`, and disk snapshot reads onto `Dispatchers.IO`, added fast memory-only init (`getMemoryCachedFeed`), moved `SharedPreferences` JSON writes in `FirebaseSyncManager` onto a serialized `Dispatchers.IO` lane, and broke the Firestore listener write-back loop with `lastSyncedUid` and diff guards.
+            - **Fixed Coil `ImageLoader` Leak:** Reused `context.imageLoader` and cancelled superseded artwork jobs in `PlayerController` to prevent thread/memory churn and GC pauses.
+            - **Bounded Search API Timeouts:** Added a dedicated `searchClient` (`5s` connect / `7s` read / `8s` call timeout), `15s` default call timeout, and a `10s` overall budget around `searchSongsPage` including its autocomplete fallback.
 
             #### Downloads:
-            - **`JSABMusic-v5.0.0-release.apk`** — Signed Production Release Binary
-            - **`JSABMusic-v5.0.0-debug.apk`** — Debug Build
+            - **`JSABMusic-v5.0.1-release.apk`** — Signed Production Release Binary
+            - **`JSABMusic-v5.0.1-debug.apk`** — Debug Build
           files: |
-            dist/JSABMusic-v5.0.0-release.apk
-            dist/JSABMusic-v5.0.0-debug.apk
+            dist/JSABMusic-v5.0.1-release.apk
+            dist/JSABMusic-v5.0.1-debug.apk
           draft: false
           prerelease: false
         env:

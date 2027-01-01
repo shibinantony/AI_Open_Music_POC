@@ -6,6 +6,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [5.0.1] — 2027-01-01
+
+### Fixed
+- **Instant Search Focus & Keyboard Opening (`SearchScreen`):** Moved auto-focus inside `SearchScreen` using a monotonic `autoFocusRequestId`, waiting for layout placement and window focus (`onGloballyPositioned` + `LocalWindowInfo.isWindowFocused` + `withFrameNanos`) instead of a hardcoded `delay(60)` with swallowed exceptions. Removed the duplicate `keyboardController?.show()` call inside `onFocusChanged` and simplified the Clear button so Samsung Keyboard / Gboard opens reliably on the first tap.
+- **Edge-to-Edge IME Insets (`targetSdk 35`):** Switched `android:windowSoftInputMode` from `adjustNothing` back to `adjustResize`, removed duplicate `.statusBarsPadding().navigationBarsPadding()` on `Scaffold`, moved `navigationBarsPadding()` onto the bottom nav bar surface, and added `consumeWindowInsets(innerPadding)` + `imePadding()` in `SearchScreen`.
+- **400 ms Root Recomposition Storm:** Isolated `currentPositionMs` and `durationMs` collection into `MiniPlayerProgressBar` so playback progress ticks only recompose the 2 dp progress bar rather than `MainPlayerScreen`, `SearchScreen`, and `OutlinedTextField`. Memoized `getTimeGreeting()` and deduplicated `dislikedIds` filtering in `SearchScreen`.
+- **Main-Thread Feed, JSON, DES & Persistence Stalls:** Wrapped `JioSaavnApiClient.getHomeFeedForLanguage` and `fetchMoreReleaseRadar` in `withContext(Dispatchers.IO)`, added `getMemoryCachedFeed` / `getCachedFeedAsync` so initial composition never reads/parses disk JSON on Main, moved `SharedPreferences` JSON writes in `FirebaseSyncManager` onto a serialized `Dispatchers.IO` lane, and broke the Firestore listener write-back loop with `lastSyncedUid` and equality guards.
+- **Coil `ImageLoader` Leak:** Reused `context.imageLoader` and cancelled superseded artwork jobs in `PlayerController.loadArtworkBytesForLockscreen` to prevent thread/memory churn and GC pauses.
+- **Bounded Search API Timeouts:** Added a `15s` default `callTimeout`, a dedicated `searchClient` (`5s` connect / `7s` read / `8s` call timeout), and a `10s` `withTimeoutOrNull` budget around `searchSongsPage` (including its `autocomplete.get` → `song.getDetails` fallback chain) to eliminate worst-case ~66 s stalls on empty/slow responses.
+
+---
+
 ## [5.0.0] — 2026-12-05
 
 ### Removed

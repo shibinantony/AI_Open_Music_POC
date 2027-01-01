@@ -12,7 +12,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.brave.jsabmusic.api.MediaUrlResolver
@@ -53,6 +53,7 @@ class PlayerController(private val context: Context) {
 
     private val scope = CoroutineScope(Dispatchers.Main + Job())
     private var progressTrackerJob: Job? = null
+    private var artworkJob: Job? = null
 
     private val _currentSong = MutableStateFlow<SongItem?>(null)
     val currentSong: StateFlow<SongItem?> = _currentSong.asStateFlow()
@@ -172,14 +173,14 @@ class PlayerController(private val context: Context) {
 
     private fun loadArtworkBytesForLockscreen(song: SongItem) {
         if (song.highResArtworkUrl.isEmpty()) return
-        scope.launch(Dispatchers.IO) {
+        artworkJob?.cancel()
+        artworkJob = scope.launch(Dispatchers.IO) {
             try {
-                val imageLoader = ImageLoader(context)
                 val request = ImageRequest.Builder(context)
                     .data(song.highResArtworkUrl)
                     .allowHardware(false)
                     .build()
-                val result = (imageLoader.execute(request) as? SuccessResult)?.drawable
+                val result = (context.imageLoader.execute(request) as? SuccessResult)?.drawable
                 val bitmap = (result as? BitmapDrawable)?.bitmap ?: return@launch
                 val stream = ByteArrayOutputStream()
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 85, stream)

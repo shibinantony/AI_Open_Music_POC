@@ -32,6 +32,13 @@ object JioSaavnApiClient {
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    private val searchClient = client.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(7, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
         .build()
 
     private const val BASE_URL = "https://www.jiosaavn.com/api.php"
@@ -70,6 +77,20 @@ object JioSaavnApiClient {
     }
 
     /**
+     * Fast in-memory-only feed lookup safe to call during initial composition (zero disk/JSON I/O).
+     */
+    fun getMemoryCachedFeed(language: MusicLanguage): LanguageHomeFeed? {
+        evictStaleCacheIfNeeded()
+        return homeFeedCache[language]
+    }
+
+    /**
+     * Reads memory or today's persisted snapshot on [Dispatchers.IO] so UI composition never stalls.
+     */
+    suspend fun getCachedFeedAsync(language: MusicLanguage): LanguageHomeFeed? =
+        withContext(Dispatchers.IO) { getCachedFeed(language) }
+
+    /**
      * Returns an immediately available cached feed for [language] (memory or today's disk snapshot),
      * or null if no live snapshot has been cached yet. Never emits synthetic or mismatched audio.
      */
@@ -91,18 +112,18 @@ object JioSaavnApiClient {
 
     /**
      * Fetches the live daily-refreshed Release Radar and Worldwide Most Played Hits feed
-     * for [language].
+     * for [language] completely off the Main thread (network, JSON parsing, DES decryption, persistence).
      */
     suspend fun getHomeFeedForLanguage(
         language: MusicLanguage,
         forceRefresh: Boolean = false
-    ): LanguageHomeFeed = coroutineScope {
+    ): LanguageHomeFeed = withContext(Dispatchers.IO) {
         val nowMs = System.currentTimeMillis()
         val todayKey = FeedCurator.currentDayKey(nowMs)
         evictStaleCacheIfNeeded(nowMs)
 
         if (!forceRefresh) {
-            getCachedFeed(language)?.let { return@coroutineScope it }
+            getCachedFeed(language)?.let { return@withContext it }
         }
 
         val liveFeed = withTimeoutOrNull(12_000L) {
@@ -170,15 +191,12 @@ object JioSaavnApiClient {
     }
 
     /**
-     * Loads subsequent pages of newly released tracks for Release Radar.
+     * Loads subsequent pages of newly released tracks for Release Radar off the Main thread.
      */
-    suspend fun fetchMoreReleaseRadar(language: MusicLanguage, page: Int): List<SongItem> = coroutineScope {
-        val albumsBody = withContext(Dispatchers.IO) {
-            val url = "$BASE_URL?__call=content.getAlbums&n=20&p=$page&_format=json&_marker=0&api_version=4&ctx=web6dot0"
-            getJsonWithCookie(url, "L=${language.cookieValue}")
-        } ?: return@coroutineScope emptyList()
-
-        val albumsRoot = try { JSONObject(albumsBody) } catch (_: Exception) { return@coroutineScope emptyList() }
+    suspend fun fetchMoreReleaseRadar(language: MusicLanguage, page: Int): List<SongItem> = withContext(Dispatchers.IO) {
+        val url = "$BASE_URL?__call=content.getAlbums&n=20&p=$page&_format=json&_marker=0&api_version=4&ctx=web6dot0"
+        val albumsBody = getJsonWithCookie(url, "L=${language.cookieValue}") ?: return@withContext emptyList()
+        val albumsRoot = try { JSONObject(albumsBody) } catch (_: Exception) { return@withContext emptyList() }
         buildReleaseRadar(language, albumsRoot, launchRoot = null)
     }
 
@@ -384,7 +402,7 @@ object JioSaavnApiClient {
         try {
             val chunk = ids.take(15).joinToString(",")
             val url = "$BASE_URL?__call=song.getDetails&pids=$chunk&_format=json&_marker=0&api_version=4"
-            val body = getJson(url) ?: return@withContext songs
+            val body = getSearchJson(url) ?: return@withContext songs
             val json = JSONObject(body)
             val keys = json.keys()
             while (keys.hasNext()) {
@@ -413,47 +431,49 @@ object JioSaavnApiClient {
     suspend fun searchSongsPage(query: String, page: Int, count: Int = 10): List<SongItem> = withContext(Dispatchers.IO) {
         val clean = query.trim()
         if (clean.isEmpty()) return@withContext emptyList()
-        val songs = mutableListOf<SongItem>()
-        try {
-            val encodedQuery = URLEncoder.encode(clean, "UTF-8")
-            val url = "$BASE_URL?__call=search.getResults&q=$encodedQuery&_format=json&_marker=0&api_version=4&p=$page&n=$count"
-            val body = getJson(url)
-            if (body != null) {
-                val results = JSONObject(body).optJSONArray("results")
-                if (results != null) {
-                    for (i in 0 until results.length()) {
-                        FeedCurator.parseSongJson(results.optJSONObject(i) ?: continue)?.let { songs.add(it) }
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-
-        if (page == 1 && songs.isEmpty()) {
+        withTimeoutOrNull(10_000L) {
+            val songs = mutableListOf<SongItem>()
             try {
                 val encodedQuery = URLEncoder.encode(clean, "UTF-8")
-                val autoUrl = "$BASE_URL?__call=autocomplete.get&query=$encodedQuery&_format=json&_marker=0&api_version=4"
-                val body = getJson(autoUrl)
+                val url = "$BASE_URL?__call=search.getResults&q=$encodedQuery&_format=json&_marker=0&api_version=4&p=$page&n=$count"
+                val body = getSearchJson(url)
                 if (body != null) {
-                    val json = JSONObject(body)
-                    val pidsToFetch = mutableListOf<String>()
-                    json.optJSONObject("topquery")?.optJSONArray("data")?.let { arr ->
-                        for (i in 0 until arr.length()) {
-                            arr.optJSONObject(i)?.optString("id")?.takeIf { it.isNotEmpty() }?.let { pidsToFetch.add(it) }
+                    val results = JSONObject(body).optJSONArray("results")
+                    if (results != null) {
+                        for (i in 0 until results.length()) {
+                            FeedCurator.parseSongJson(results.optJSONObject(i) ?: continue)?.let { songs.add(it) }
                         }
-                    }
-                    json.optJSONObject("songs")?.optJSONArray("data")?.let { arr ->
-                        for (i in 0 until arr.length()) {
-                            arr.optJSONObject(i)?.optString("id")?.takeIf { it.isNotEmpty() }?.let { pidsToFetch.add(it) }
-                        }
-                    }
-                    if (pidsToFetch.isNotEmpty()) {
-                        songs.addAll(getSongsByIds(pidsToFetch.distinct().take(count)))
                     }
                 }
             } catch (_: Exception) {}
-        }
 
-        songs.distinctBy { it.id }
+            if (page == 1 && songs.isEmpty()) {
+                try {
+                    val encodedQuery = URLEncoder.encode(clean, "UTF-8")
+                    val autoUrl = "$BASE_URL?__call=autocomplete.get&query=$encodedQuery&_format=json&_marker=0&api_version=4"
+                    val body = getSearchJson(autoUrl)
+                    if (body != null) {
+                        val json = JSONObject(body)
+                        val pidsToFetch = mutableListOf<String>()
+                        json.optJSONObject("topquery")?.optJSONArray("data")?.let { arr ->
+                            for (i in 0 until arr.length()) {
+                                arr.optJSONObject(i)?.optString("id")?.takeIf { it.isNotEmpty() }?.let { pidsToFetch.add(it) }
+                            }
+                        }
+                        json.optJSONObject("songs")?.optJSONArray("data")?.let { arr ->
+                            for (i in 0 until arr.length()) {
+                                arr.optJSONObject(i)?.optString("id")?.takeIf { it.isNotEmpty() }?.let { pidsToFetch.add(it) }
+                            }
+                        }
+                        if (pidsToFetch.isNotEmpty()) {
+                            songs.addAll(getSongsByIds(pidsToFetch.distinct().take(count)))
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+
+            songs.distinctBy { it.id }
+        } ?: emptyList()
     }
 
     suspend fun searchAlbumsPage(query: String, page: Int, count: Int = 10): List<AlbumItem> = withContext(Dispatchers.IO) {
@@ -463,7 +483,7 @@ object JioSaavnApiClient {
         try {
             val encodedQuery = URLEncoder.encode(clean, "UTF-8")
             val url = "$BASE_URL?__call=search.getAlbumResults&q=$encodedQuery&_format=json&_marker=0&api_version=4&p=$page&n=$count"
-            val body = getJson(url)
+            val body = getSearchJson(url)
             if (body != null) {
                 val results = JSONObject(body).optJSONArray("results")
                 if (results != null) {
@@ -483,7 +503,7 @@ object JioSaavnApiClient {
         try {
             val encodedQuery = URLEncoder.encode(clean, "UTF-8")
             val url = "$BASE_URL?__call=search.getArtistResults&q=$encodedQuery&_format=json&_marker=0&api_version=4&p=$page&n=$count"
-            val body = getJson(url)
+            val body = getSearchJson(url)
             if (body != null) {
                 val results = JSONObject(body).optJSONArray("results")
                 if (results != null) {
@@ -503,7 +523,7 @@ object JioSaavnApiClient {
         try {
             val encodedQuery = URLEncoder.encode(clean, "UTF-8")
             val url = "$BASE_URL?__call=search.getPlaylistResults&q=$encodedQuery&_format=json&_marker=0&api_version=4&p=$page&n=$count"
-            val body = getJson(url)
+            val body = getSearchJson(url)
             if (body != null) {
                 val results = JSONObject(body).optJSONArray("results")
                 if (results != null) {
@@ -761,9 +781,15 @@ object JioSaavnApiClient {
     // HTTP Helpers
     // ─────────────────────────────────────────────────────────────────────────
 
-    private fun getJson(url: String): String? = getJsonWithCookie(url, null)
+    private fun getJson(url: String): String? = getJsonWithCookie(url, null, client)
 
-    private fun getJsonWithCookie(url: String, cookie: String?): String? {
+    private fun getSearchJson(url: String): String? = getJsonWithCookie(url, null, searchClient)
+
+    private fun getJsonWithCookie(
+        url: String,
+        cookie: String?,
+        httpClient: OkHttpClient = client
+    ): String? {
         return try {
             val builder = Request.Builder()
                 .url(url)
@@ -771,7 +797,7 @@ object JioSaavnApiClient {
             if (!cookie.isNullOrEmpty()) {
                 builder.addHeader("Cookie", cookie)
             }
-            client.newCall(builder.build()).execute().use { response ->
+            httpClient.newCall(builder.build()).execute().use { response ->
                 if (!response.isSuccessful) null else response.body?.string()
             }
         } catch (_: Exception) { null }
